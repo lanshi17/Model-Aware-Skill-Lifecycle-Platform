@@ -4,7 +4,7 @@
 
 The Model-Aware Skill Lifecycle Platform manages versioned Agent Skills and Workflows and re-evaluates them as models change. Build the asset management and lifecycle logic; reuse existing optimizers, evaluators, and agent harnesses. Prioritize Skill import, CRUD, Git versioning and rollback, then safe merge/split and dependency tracking.
 
-**Status (verified):** design-only workspace. Apart from harness metadata (`.dsh-pi/`), the only file is `AGENTS.md`; there is no manifest, lockfile, source tree, CI config, or `.git` directory. Everything below is intended design. Never describe an unbuilt behavior, command, or test as existing.
+**Status (verified):** design-only repository. Tracked content is this file, `LICENSE`, and `.gitignore`; there is no manifest, lockfile, source tree, or CI config. Harness metadata (`.dsh-pi/`) is local and ignored. Everything below is intended design. Never describe an unbuilt behavior, command, or test as existing.
 
 ## Architecture & Data Flow
 
@@ -50,7 +50,7 @@ Format-only check for a future skill, requiring a separately installed CLI: `ski
 ## Known Pitfalls
 
 - **Empty repo:** any command you assume (`npm test`, `make`, `pytest`) fails. Confirm before running.
-- **No Git history:** despite the roadmap, there is no repo here, so versioning, rollback, and diff-based review are unavailable until one is initialized.
+- **Nothing to version yet:** the repo exists but history holds documentation only, so skill versioning, rollback, and diff-based asset review remain unbuilt until assets land.
 - **Preview dependencies:** when integrating SkillOpt-Sleep, pin and verify a source revision; the published package may lack documented capabilities.
 - **Do not reimplement harnesses or optimizers.** If a capability seems missing, record the gap instead of building a substitute runtime.
 - **Skill format ≠ skill quality.** Passing `skills-ref` proves syntax; only replay against real task sets proves behavior.
