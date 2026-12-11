@@ -1,0 +1,11 @@
+# Harness/session metadata (local only)
+.dsh-pi/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# OS / editor noise
+.DS_Store
+*.swp
