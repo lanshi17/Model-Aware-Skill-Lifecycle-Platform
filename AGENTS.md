@@ -4,7 +4,7 @@
 
 The Model-Aware Skill Lifecycle Platform manages versioned Agent Skills and Workflows and re-evaluates them as models change. Build the asset management and lifecycle logic; reuse existing optimizers, evaluators, and agent harnesses. Prioritize Skill import, CRUD, Git versioning and rollback, then safe merge/split and dependency tracking.
 
-**Status (verified):** Python 3.11+ (`uv` + `hatchling`) package with tested `src/skill_lifecycle/domain/` and `src/skill_lifecycle/spec/` layers. Domain: value types, model profiles, skill core plus adapters, the core/adapter resolver, candidate-to-release promotion, the six-configuration upgrade comparison, merge/split plans, and workflow DAG validation. Spec: `SKILL.md` frontmatter constraints, directory/name checks, adapter layout, and conversion to a domain skill. Registries, content stores, harness integration, CLI, and CI config remain unbuilt. Harness metadata (`.dsh-pi/`) is local and ignored. Never describe an unbuilt behavior, command, or test as existing.
+**Status (verified):** Python 3.11+ (`uv` + `hatchling`) package with tested `src/skill_lifecycle/domain/` and `src/skill_lifecycle/spec/` layers. Domain: value types, model profiles, skill core plus adapters, the core/adapter resolver, candidate-to-release promotion, the six-configuration upgrade comparison, merge/split plans, and workflow DAG validation. Spec: `SKILL.md` frontmatter constraints, directory/name checks, adapter layout, and conversion to a domain skill. Registries, content stores, harness integration, and a CLI remain unbuilt; CI runs the pytest/ruff/mypy gates. Harness metadata (`.dsh-pi/`) is local and ignored. Never describe an unbuilt behavior, command, or test as existing.
 
 ## Architecture & Data Flow
 
@@ -40,6 +40,7 @@ Application source uses a `src/` layout. `src/skill_lifecycle/domain/` holds fra
 - Run tests: `uv run pytest`
 - Lint: `uv run ruff check .`
 - Type-check: `uv run mypy src tests`
+- CI equivalent (Python 3.11): `.github/workflows/ci.yml` runs `uv sync --locked`, then ruff, mypy, and pytest.
 
 Format-only check for a future skill, requiring a separately installed CLI: `skills-ref validate ./skills/medical-literature`. It is not installed in this environment and is not a behavioral test.
 
@@ -54,7 +55,7 @@ Format-only check for a future skill, requiring a separately installed CLI: `ski
 
 ## Known Pitfalls
 
-- **Only the documented commands exist:** `uv run pytest`, `uv run ruff check .`, and `uv run mypy src tests` are the verified entry points; there is no CI pipeline, so a green local run is the only gate.
+- **CI is the authoritative gate:** `.github/workflows/ci.yml` runs `uv sync --locked`, ruff, mypy, and pytest on Python 3.11; a green local run on a newer interpreter does not prove the floor version.
 - **No skill assets yet:** Git holds the platform source, not versioned skills, so import, rollback, and diff-based asset review remain unbuilt until assets land.
 - **Preview dependencies:** when integrating SkillOpt-Sleep, pin and verify a source revision; the published package may lack documented capabilities.
 - **Do not reimplement harnesses or optimizers.** If a capability seems missing, record the gap instead of building a substitute runtime.
@@ -62,6 +63,6 @@ Format-only check for a future skill, requiring a separately installed CLI: `ski
 
 ## Testing & QA
 
-`pytest`, `ruff`, and `mypy` are configured in `pyproject.toml` and exercised by `tests/`; no CI gate or coverage target exists yet. All automated asset changes must pass replay and regression checks before publication. For merges, replay the source skills’ original task sets and require human review or an explicit approval policy.
+`pytest`, `ruff`, and `mypy` are configured in `pyproject.toml` and run by CI (`.github/workflows/ci.yml`) on Python 3.11; there is no coverage target yet. All automated asset changes must pass replay and regression checks before publication. For merges, replay the source skills’ original task sets and require human review or an explicit approval policy.
 
 For model upgrades, compare **old model + old Skill** against five new-model configurations: **no Skill**, **old Skill**, **Core only**, **Core + Adapter**, and **optimized Workflow**. Measure skill lift against the same model’s no-skill baseline. Record asset and model versions, task set, evaluator, and outcomes; compare quality, success, cost, latency, tool calls, human intervention, regressions, and safety. Validate candidates independently and stage passing releases before broad rollout.
