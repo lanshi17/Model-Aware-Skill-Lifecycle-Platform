@@ -4,7 +4,7 @@
 
 The Model-Aware Skill Lifecycle Platform manages versioned Agent Skills and Workflows and re-evaluates them as models change. Build the asset management and lifecycle logic; reuse existing optimizers, evaluators, and agent harnesses. Prioritize Skill import, CRUD, Git versioning and rollback, then safe merge/split and dependency tracking.
 
-**Status (verified):** design-only repository. Tracked content is this file, `LICENSE`, and `.gitignore`; there is no manifest, lockfile, source tree, or CI config. Harness metadata (`.dsh-pi/`) is local and ignored. Everything below is intended design. Never describe an unbuilt behavior, command, or test as existing.
+**Status (verified):** Python 3.11+ (`uv` + `hatchling`) package scaffold initialized (`pyproject.toml`, `uv.lock`, `src/skill_lifecycle/`, `tests/test_smoke.py`). Platform domain logic, registries, resolver, and CI config remain unbuilt. Harness metadata (`.dsh-pi/`) is local and ignored. Never describe an unbuilt behavior, command, or test as existing.
 
 ## Architecture & Data Flow
 
@@ -34,7 +34,10 @@ Create these only when a task needs them; do not pre-build the tree.
 
 ## Development Commands
 
-No install, build, test, lint, or run command exists. When you add a scaffold, read the exact commands from its manifest and CI, write them here, and run them once before claiming they work.
+- Install / sync environment: `uv sync`
+- Run tests: `uv run pytest`
+- Lint: `uv run ruff check .`
+- Type-check: `uv run mypy src tests`
 
 Format-only check for a future skill, requiring a separately installed CLI: `skills-ref validate ./skills/medical-literature`. It is not installed in this environment and is not a behavioral test.
 
@@ -57,6 +60,6 @@ Format-only check for a future skill, requiring a separately installed CLI: `ski
 
 ## Testing & QA
 
-No test framework, suite, CI gate, or coverage target exists yet. All automated asset changes must pass replay and regression checks before publication. For merges, replay the source skills’ original task sets and require human review or an explicit approval policy.
+`pytest`, `ruff`, and `mypy` are configured in `pyproject.toml` (with an initial smoke test in `tests/test_smoke.py`); no CI gate or coverage target exists yet. All automated asset changes must pass replay and regression checks before publication. For merges, replay the source skills’ original task sets and require human review or an explicit approval policy.
 
 For model upgrades, compare **old model + old Skill** against five new-model configurations: **no Skill**, **old Skill**, **Core only**, **Core + Adapter**, and **optimized Workflow**. Measure skill lift against the same model’s no-skill baseline. Record asset and model versions, task set, evaluator, and outcomes; compare quality, success, cost, latency, tool calls, human intervention, regressions, and safety. Validate candidates independently and stage passing releases before broad rollout.
