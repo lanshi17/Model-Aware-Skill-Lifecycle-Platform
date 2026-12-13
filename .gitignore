@@ -21,3 +21,12 @@ __pycache__/
 build/
 dist/
 *.egg-info/
+
+# Coverage and local test tooling
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+.hypothesis/
+.tox/
+.nox/
