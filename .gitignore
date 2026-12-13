@@ -22,6 +22,9 @@ build/
 dist/
 *.egg-info/
 
+# CLI runtime state
+.skill-lifecycle/
+
 # Coverage and local test tooling
 .coverage
 .coverage.*

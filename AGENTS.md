@@ -4,7 +4,7 @@
 
 The Model-Aware Skill Lifecycle Platform manages versioned Agent Skills and Workflows and re-evaluates them as models change. Build the asset management and lifecycle logic; reuse existing optimizers, evaluators, and agent harnesses. Prioritize Skill import, CRUD, Git versioning and rollback, then safe merge/split and dependency tracking.
 
-**Status (verified):** Python 3.11+ (`uv` + `hatchling`) package with tested `src/skill_lifecycle/domain/` and `src/skill_lifecycle/spec/` layers. Domain: value types, model profiles, skill core plus adapters, the core/adapter resolver, candidate-to-release promotion, the six-configuration upgrade comparison, merge/split plans, and workflow DAG validation. Spec: `SKILL.md` frontmatter constraints, directory/name checks, adapter layout, and conversion to a domain skill. Storage: a Git content store with version tags, plus in-memory and SQLite metadata registries behind the `ports.py` protocols. Import orchestration, rollback flows, harness integration, and a CLI remain unbuilt; CI runs the pytest/ruff/mypy gates. Harness metadata (`.dsh-pi/`) is local and ignored. Never describe an unbuilt behavior, command, or test as existing.
+**Status (verified):** Python 3.11+ (`uv` + `hatchling`) package with tested `src/skill_lifecycle/domain/` and `src/skill_lifecycle/spec/` layers. Domain: value types, model profiles, skill core plus adapters, the core/adapter resolver, candidate-to-release promotion, the six-configuration upgrade comparison, merge/split plans, and workflow DAG validation. Spec: `SKILL.md` frontmatter constraints, directory/name checks, adapter layout, and conversion to a domain skill. Storage: a Git content store with version tags, plus in-memory and SQLite metadata registries behind the `ports.py` protocols. Service and CLI: validated import (pending or approved), candidate decisions, and audited rollback, exposed as `skill-lifecycle validate|import|list|show|approve|rollback`. Harness integration, replay execution, and merge orchestration remain unbuilt; CI runs the pytest/ruff/mypy gates. Harness metadata (`.dsh-pi/`) is local and ignored. Never describe an unbuilt behavior, command, or test as existing.
 
 ## Architecture & Data Flow
 
@@ -32,7 +32,7 @@ Proposed layout, using `skills/medical-literature/` as an example:
 
 Create these only when a task needs them; do not pre-build the tree.
 
-Application source uses a `src/` layout. `src/skill_lifecycle/domain/` holds framework-free models and rules; `src/skill_lifecycle/spec/` parses and validates skill bundles; `src/skill_lifecycle/ports.py` declares the injectable content/metadata interfaces; `src/skill_lifecycle/storage/` implements them (Git content store, in-memory and SQLite registries).
+Application source uses a `src/` layout. `src/skill_lifecycle/domain/` holds framework-free models and rules; `src/skill_lifecycle/spec/` parses and validates skill bundles; `src/skill_lifecycle/ports.py` declares the injectable content/metadata interfaces; `src/skill_lifecycle/storage/` implements them (Git content store, in-memory and SQLite registries); `src/skill_lifecycle/service.py` coordinates import/decide/rollback and `src/skill_lifecycle/cli.py` is the argparse entry point.
 
 Git revisions are committed under `<kind>/<name>/` and tagged `<kind>/<name>/v<version>`; registry records reference them through `ContentRef`.
 
@@ -43,6 +43,7 @@ Git revisions are committed under `<kind>/<name>/` and tagged `<kind>/<name>/v<v
 - Lint: `uv run ruff check .`
 - Type-check: `uv run mypy src tests`
 - CI equivalent (Python 3.11): `.github/workflows/ci.yml` runs `uv sync --locked`, then ruff, mypy, and pytest.
+- CLI: `uv run skill-lifecycle --help`; runtime state defaults to `.skill-lifecycle/` (ignored).
 
 Format-only check for a future skill, requiring a separately installed CLI: `skills-ref validate ./skills/medical-literature`. It is not installed in this environment and is not a behavioral test.
 

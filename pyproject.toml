@@ -20,6 +20,9 @@ dev = [
   "types-PyYAML>=6.0",
 ]
 
+[project.scripts]
+skill-lifecycle = "skill_lifecycle.cli:main"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/skill_lifecycle"]
 
