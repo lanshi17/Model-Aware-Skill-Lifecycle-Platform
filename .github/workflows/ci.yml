@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   build-and-test:
-    name: build-and-test
+    name: CI / build-and-test
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
