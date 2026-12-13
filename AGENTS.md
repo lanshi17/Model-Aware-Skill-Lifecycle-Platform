@@ -4,7 +4,7 @@
 
 The Model-Aware Skill Lifecycle Platform manages versioned Agent Skills and Workflows and re-evaluates them as models change. Build the asset management and lifecycle logic; reuse existing optimizers, evaluators, and agent harnesses. Prioritize Skill import, CRUD, Git versioning and rollback, then safe merge/split and dependency tracking.
 
-**Status (verified):** Python 3.11+ (`uv` + `hatchling`) package with a tested `src/skill_lifecycle/domain/` layer: value types, model profiles, skill core plus adapters, the core/adapter resolver, candidate-to-release promotion, the six-configuration upgrade comparison, merge/split plans, and workflow DAG validation. `SKILL.md` parsing, registries, content stores, harness integration, CLI, and CI config remain unbuilt. Harness metadata (`.dsh-pi/`) is local and ignored. Never describe an unbuilt behavior, command, or test as existing.
+**Status (verified):** Python 3.11+ (`uv` + `hatchling`) package with tested `src/skill_lifecycle/domain/` and `src/skill_lifecycle/spec/` layers. Domain: value types, model profiles, skill core plus adapters, the core/adapter resolver, candidate-to-release promotion, the six-configuration upgrade comparison, merge/split plans, and workflow DAG validation. Spec: `SKILL.md` frontmatter constraints, directory/name checks, adapter layout, and conversion to a domain skill. Registries, content stores, harness integration, CLI, and CI config remain unbuilt. Harness metadata (`.dsh-pi/`) is local and ignored. Never describe an unbuilt behavior, command, or test as existing.
 
 ## Architecture & Data Flow
 
@@ -26,13 +26,13 @@ flowchart LR
 
 Proposed layout, using `skills/medical-literature/` as an example:
 
-- `skills/<skill-name>/adapters/` holds model-specific overlays.
-- `skills/<skill-name>/references/` and `scripts/` hold skill-bundled material and executables, not platform tooling.
-- `skills/<skill-name>/evaluations/` holds skill evaluation inputs. No application source layout has been selected.
+- `skills/<skill-name>/adapters/` holds model-specific overlays, one directory per adapter key; each `adapters/<adapter-key>/SKILL.md` uses the same frontmatter format as the skill.
+- `skills/<skill-name>/references/`, `scripts/`, and `assets/` hold skill-bundled documentation, executables, and static resources, not platform tooling.
+- `skills/<skill-name>/evaluations/` holds skill evaluation inputs.
 
 Create these only when a task needs them; do not pre-build the tree.
 
-Application source uses a `src/` layout. `src/skill_lifecycle/domain/` holds framework-free models and rules; add ports and storage adapters as separate packages only when a task exercises them.
+Application source uses a `src/` layout. `src/skill_lifecycle/domain/` holds framework-free models and rules; `src/skill_lifecycle/spec/` parses and validates skill bundles. Add ports and storage adapters as separate packages only when a task exercises them.
 
 ## Development Commands
 

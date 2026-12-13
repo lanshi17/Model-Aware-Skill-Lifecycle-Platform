@@ -25,15 +25,15 @@ def _require_kebab(value: str, label: str) -> str:
     return value
 
 
-def _validate_skill_name(value: str) -> str:
+def validate_skill_name(value: str) -> str:
     return _require_kebab(value, "skill name")
 
 
-def _validate_adapter_key(value: str) -> str:
+def validate_adapter_key(value: str) -> str:
     return _require_kebab(value, "adapter key")
 
 
-def _validate_step_id(value: str) -> str:
+def validate_step_id(value: str) -> str:
     return _require_kebab(value, "step id")
 
 
@@ -49,9 +49,9 @@ def _validate_commit_sha(value: str) -> str:
     return value
 
 
-SkillName = Annotated[str, AfterValidator(_validate_skill_name)]
-AdapterKey = Annotated[str, AfterValidator(_validate_adapter_key)]
-StepId = Annotated[str, AfterValidator(_validate_step_id)]
+SkillName = Annotated[str, AfterValidator(validate_skill_name)]
+AdapterKey = Annotated[str, AfterValidator(validate_adapter_key)]
+StepId = Annotated[str, AfterValidator(validate_step_id)]
 SemVer = Annotated[str, AfterValidator(_validate_semver)]
 CommitSha = Annotated[str, AfterValidator(_validate_commit_sha)]
 
