@@ -6,6 +6,7 @@ from skill_lifecycle.domain.errors import (
     DecisionMismatchError,
     LifecycleError,
     PromotionError,
+    RollbackError,
     StaleCandidateError,
 )
 from skill_lifecycle.domain.evaluation import (
@@ -28,8 +29,10 @@ from skill_lifecycle.domain.revision import (
     ReleaseRevision,
     ReleaseState,
     RevisionOrigin,
+    RollbackEvent,
     ValidationOutcome,
     promote,
+    rollback,
 )
 from skill_lifecycle.domain.skill import (
     Applicability,
@@ -77,6 +80,8 @@ __all__ = [
     "ReleaseState",
     "ResolvedSkill",
     "RevisionOrigin",
+    "RollbackError",
+    "RollbackEvent",
     "RunConfig",
     "RunMetrics",
     "SemVer",
@@ -91,5 +96,6 @@ __all__ = [
     "WorkflowStep",
     "promote",
     "resolve_skill",
+    "rollback",
     "version_key",
 ]

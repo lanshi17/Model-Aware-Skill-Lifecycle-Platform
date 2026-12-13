@@ -7,7 +7,11 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import ValidationError
 
-from skill_lifecycle.domain.errors import DecisionMismatchError, StaleCandidateError
+from skill_lifecycle.domain.errors import (
+    DecisionMismatchError,
+    RollbackError,
+    StaleCandidateError,
+)
 from skill_lifecycle.domain.revision import (
     ApprovalDecision,
     AssetKind,
@@ -16,6 +20,7 @@ from skill_lifecycle.domain.revision import (
     ReleaseState,
     ValidationOutcome,
     promote,
+    rollback,
 )
 from skill_lifecycle.domain.types import ContentRef
 
@@ -140,6 +145,55 @@ def test_naive_timestamps_are_rejected() -> None:
             reviewer="staff-engineer",
             decided_at=datetime(2026, 1, 1),
         )
+
+
+def test_rollback_moves_current_to_older_release() -> None:
+    first = promote(_state(), _candidate(), _decision()).state
+    second = promote(first, _candidate("1.1.0", "1.0.0"), _decision("1.1.0")).state
+
+    rolled = rollback(
+        second, "1.0.0", reviewer="on-call", at=_NOW, reason="regression"
+    )
+
+    assert rolled.current is not None
+    assert rolled.current.version == "1.0.0"
+    assert [release.version for release in rolled.history] == ["1.0.0", "1.1.0"]
+    assert rolled.rollbacks[0].from_version == "1.1.0"
+    assert rolled.rollbacks[0].to_version == "1.0.0"
+
+
+def test_rollback_to_current_version_is_rejected() -> None:
+    released = promote(_state(), _candidate(), _decision()).state
+    with pytest.raises(RollbackError):
+        rollback(released, "1.0.0", reviewer="on-call", at=_NOW)
+
+
+def test_rollback_to_unknown_version_is_rejected() -> None:
+    released = promote(_state(), _candidate(), _decision()).state
+    with pytest.raises(RollbackError):
+        rollback(released, "9.9.9", reviewer="on-call", at=_NOW)
+
+
+def test_rollback_without_release_is_rejected() -> None:
+    with pytest.raises(RollbackError):
+        rollback(_state(), "1.0.0", reviewer="on-call", at=_NOW)
+
+
+def test_promotion_after_rollback_must_exceed_every_release() -> None:
+    first = promote(_state(), _candidate(), _decision()).state
+    second = promote(first, _candidate("1.1.0", "1.0.0"), _decision("1.1.0")).state
+    rolled = rollback(second, "1.0.0", reviewer="on-call", at=_NOW)
+
+    with pytest.raises(StaleCandidateError):
+        promote(rolled, _candidate("1.1.0", "1.0.0"), _decision("1.1.0"))
+
+    advanced = promote(rolled, _candidate("1.2.0", "1.0.0"), _decision("1.2.0"))
+    assert advanced.status is PromotionStatus.PROMOTED
+    assert [release.version for release in advanced.state.history] == [
+        "1.0.0",
+        "1.1.0",
+        "1.2.0",
+    ]
 
 
 def test_state_rejects_history_without_current() -> None:

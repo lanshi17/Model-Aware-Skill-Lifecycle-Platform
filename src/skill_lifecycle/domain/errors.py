@@ -36,3 +36,7 @@ class DecisionMismatchError(PromotionError):
 
 class StaleCandidateError(PromotionError):
     """The candidate does not extend the currently released revision."""
+
+
+class RollbackError(LifecycleError):
+    """A released asset cannot be moved to the requested version."""
