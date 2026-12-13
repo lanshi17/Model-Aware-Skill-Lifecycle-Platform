@@ -37,7 +37,7 @@ def validate_step_id(value: str) -> str:
     return _require_kebab(value, "step id")
 
 
-def _validate_semver(value: str) -> str:
+def validate_semver(value: str) -> str:
     if not _SEMVER_PATTERN.fullmatch(value):
         raise ValueError("version must be a semantic version such as 1.2.3 or 2.0.0-rc.1")
     return value
@@ -52,13 +52,13 @@ def _validate_commit_sha(value: str) -> str:
 SkillName = Annotated[str, AfterValidator(validate_skill_name)]
 AdapterKey = Annotated[str, AfterValidator(validate_adapter_key)]
 StepId = Annotated[str, AfterValidator(validate_step_id)]
-SemVer = Annotated[str, AfterValidator(_validate_semver)]
+SemVer = Annotated[str, AfterValidator(validate_semver)]
 CommitSha = Annotated[str, AfterValidator(_validate_commit_sha)]
 
 
 def version_key(version: str) -> tuple[int, int, int, int, tuple[tuple[int, int, str], ...]]:
     """Return an ordering key where a release sorts after its prereleases."""
-    _validate_semver(version)
+    validate_semver(version)
     core, _, _build = version.partition("+")
     core, _, prerelease = core.partition("-")
     major, minor, patch = core.split(".")
