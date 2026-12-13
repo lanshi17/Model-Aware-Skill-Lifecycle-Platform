@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
+from skill_lifecycle.domain.model import ModelProfile
 from skill_lifecycle.domain.revision import AssetKind
 from skill_lifecycle.domain.types import ContentRef, SemVer, SkillName
+
+if TYPE_CHECKING:
+    from skill_lifecycle.storage.records import SkillRecord, WorkflowRecord
 
 
 class ContentStore(Protocol):
@@ -43,3 +47,35 @@ class ContentStore(Protocol):
     ) -> ContentRef:
         """Return the location of an existing version."""
         ...
+
+
+class MetadataRegistry(Protocol):
+    """Persistent metadata: model profiles and asset records.
+
+    Saves are upserts keyed by model id or asset name. Content itself is not
+    stored here; records point at content-store revisions.
+    """
+
+    def save_model_profile(self, profile: ModelProfile) -> None: ...
+
+    def get_model_profile(self, model_id: str) -> ModelProfile | None: ...
+
+    def list_model_profiles(self) -> tuple[ModelProfile, ...]: ...
+
+    def delete_model_profile(self, model_id: str) -> bool: ...
+
+    def save_skill(self, record: SkillRecord) -> None: ...
+
+    def get_skill(self, name: SkillName) -> SkillRecord | None: ...
+
+    def list_skills(self) -> tuple[SkillRecord, ...]: ...
+
+    def delete_skill(self, name: SkillName) -> bool: ...
+
+    def save_workflow(self, record: WorkflowRecord) -> None: ...
+
+    def get_workflow(self, name: SkillName) -> WorkflowRecord | None: ...
+
+    def list_workflows(self) -> tuple[WorkflowRecord, ...]: ...
+
+    def delete_workflow(self, name: SkillName) -> bool: ...

@@ -7,11 +7,18 @@ from skill_lifecycle.storage.git import (
     RevisionNotFoundError,
     VersionAlreadyExistsError,
 )
+from skill_lifecycle.storage.memory import InMemoryMetadataRegistry
+from skill_lifecycle.storage.records import SkillRecord, WorkflowRecord
+from skill_lifecycle.storage.sqlite import SqliteMetadataRegistry
 
 __all__ = [
     "GitContentStore",
     "GitStoreError",
+    "InMemoryMetadataRegistry",
     "NothingToCommitError",
     "RevisionNotFoundError",
+    "SkillRecord",
+    "SqliteMetadataRegistry",
     "VersionAlreadyExistsError",
+    "WorkflowRecord",
 ]
