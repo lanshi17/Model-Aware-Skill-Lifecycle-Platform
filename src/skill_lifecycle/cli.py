@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import json
+import shlex
 import sys
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -12,19 +14,26 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from skill_lifecycle.domain.errors import LifecycleError
+from skill_lifecycle.domain.evaluation import RunConfig
+from skill_lifecycle.domain.model import ModelProfile
 from skill_lifecycle.domain.operation import MergePlan, OperationKind, SplitPlan
+from skill_lifecycle.domain.resolver import AdapterPolicy
 from skill_lifecycle.domain.revision import (
     ApprovalDecision,
     AssetKind,
     ValidationOutcome,
 )
+from skill_lifecycle.domain.workflow import WorkflowDefinition
+from skill_lifecycle.execution.harness import SubprocessHarness
+from skill_lifecycle.execution.tasksets import load_task_set
+from skill_lifecycle.execution.upgrade import UpgradePlan, UpgradeRunner
 from skill_lifecycle.merge import MergeService
 from skill_lifecycle.service import (
     SkillNotFoundError,
     SkillService,
     SkillServiceError,
 )
-from skill_lifecycle.spec.bundle import parse_skill_bundle
+from skill_lifecycle.spec.bundle import build_skill_definition, parse_skill_bundle
 from skill_lifecycle.spec.filesystem import load_skill_directory
 from skill_lifecycle.storage.git import GitContentStore
 from skill_lifecycle.storage.records import RecordStatus
@@ -280,6 +289,84 @@ def _split(args: argparse.Namespace) -> int:
     return 0
 
 
+def _evaluate(args: argparse.Namespace) -> int:
+    skill = parse_skill_bundle(
+        load_skill_directory(args.skill_dir)
+    ).require_skill()
+    old_model = ModelProfile.model_validate_json(
+        args.old_model.read_text(encoding="utf-8")
+    )
+    new_model = ModelProfile.model_validate_json(
+        args.new_model.read_text(encoding="utf-8")
+    )
+    workflow = (
+        None
+        if args.workflow is None
+        else WorkflowDefinition.model_validate_json(
+            args.workflow.read_text(encoding="utf-8")
+        )
+    )
+    harness = SubprocessHarness(
+        shlex.split(args.harness_command),
+        harness_id=args.harness_id,
+        timeout_seconds=args.timeout,
+        working_directory=args.harness_cwd,
+    )
+    plan = UpgradePlan(
+        old_model=old_model,
+        new_model=new_model,
+        legacy_instructions=(
+            skill.document.body
+            if args.legacy_file is None
+            else args.legacy_file.read_text(encoding="utf-8")
+        ),
+        skill=build_skill_definition(skill),
+        skill_version=args.version,
+        task_set=load_task_set(args.task_set, evaluator_id=args.evaluator),
+        artifact_prefix=args.artifact_prefix,
+        workflow=workflow,
+        workflow_version=args.workflow_version,
+        policy=AdapterPolicy(args.adapter_policy),
+        workdir=args.harness_cwd,
+    )
+    result = UpgradeRunner(harness).run(plan)
+    comparison = result.comparison
+
+    print(
+        "config\tquality\tsuccess\tcost_usd\tp95_ms\ttool_calls\t"
+        "human\tsafety\tlift"
+    )
+    undefined = frozenset(
+        {RunConfig.OLD_MODEL_OLD_SKILL, RunConfig.NEW_NO_SKILL}
+    )
+    for run in comparison.runs:
+        metrics = run.metrics
+        lift = (
+            "-"
+            if run.config in undefined
+            else f"{comparison.skill_lift(run.config):+.3f}"
+        )
+        print(
+            f"{run.config.value}\t{metrics.quality:.3f}\t"
+            f"{metrics.success_rate:.3f}\t{metrics.cost_usd:.3f}\t"
+            f"{metrics.latency_p95_ms}\t{metrics.tool_calls}\t"
+            f"{metrics.human_interventions}\t{metrics.safety_violations}\t{lift}"
+        )
+    if args.output is not None:
+        payload = {
+            "comparison": comparison.model_dump(mode="json"),
+            "traces": {
+                config.value: list(refs)
+                for config, refs in result.traces.items()
+            },
+        }
+        args.output.write_text(
+            json.dumps(payload, indent=2), encoding="utf-8"
+        )
+        print(f"written: {args.output}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="skill-lifecycle",
@@ -337,6 +424,35 @@ def build_parser() -> argparse.ArgumentParser:
     split_parser.add_argument("--repo", type=Path, default=_DEFAULT_REPO)
     split_parser.add_argument("--database", type=Path, default=_DEFAULT_DATABASE)
     split_parser.set_defaults(handler=_split)
+
+    evaluate = subparsers.add_parser(
+        "evaluate", help="run the six-configuration upgrade comparison"
+    )
+    evaluate.add_argument("--skill-dir", type=Path, required=True)
+    evaluate.add_argument("--task-set", type=Path, required=True)
+    evaluate.add_argument("--old-model", type=Path, required=True)
+    evaluate.add_argument("--new-model", type=Path, required=True)
+    evaluate.add_argument("--version", required=True)
+    evaluate.add_argument(
+        "--legacy-file",
+        type=Path,
+        help="monolithic old-skill instructions; defaults to the SKILL.md body",
+    )
+    evaluate.add_argument("--artifact-prefix", required=True)
+    evaluate.add_argument("--harness-command", required=True)
+    evaluate.add_argument("--harness-id")
+    evaluate.add_argument("--harness-cwd", type=Path)
+    evaluate.add_argument("--timeout", type=float, default=600)
+    evaluate.add_argument("--workflow", type=Path)
+    evaluate.add_argument("--workflow-version")
+    evaluate.add_argument("--evaluator")
+    evaluate.add_argument(
+        "--adapter-policy",
+        choices=[policy.value for policy in AdapterPolicy],
+        default=AdapterPolicy.REQUIRE.value,
+    )
+    evaluate.add_argument("--output", type=Path)
+    evaluate.set_defaults(handler=_evaluate)
 
     show = subparsers.add_parser("show", help="print one skill record as JSON")
     show.add_argument("name")
