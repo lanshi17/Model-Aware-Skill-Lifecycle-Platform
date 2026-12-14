@@ -30,7 +30,7 @@ from skill_lifecycle.domain.types import (
 from skill_lifecycle.ports import ContentStore, MetadataRegistry
 from skill_lifecycle.spec.bundle import build_skill_definition, parse_skill_bundle
 from skill_lifecycle.spec.skill_md import SkillFrontmatter
-from skill_lifecycle.storage.records import SkillRecord
+from skill_lifecycle.storage.records import RecordStatus, SkillRecord
 
 
 class SkillServiceError(LifecycleError):
@@ -90,6 +90,8 @@ class SkillService:
         approval: ApprovalDecision | None = None,
         proposed_by: str = "human",
         origin: RevisionOrigin = RevisionOrigin.HUMAN,
+        dependencies: tuple[SkillName, ...] | None = None,
+        provenance: Provenance | None = None,
     ) -> ImportResult:
         """Validate a bundle, commit it, and record a candidate.
 
@@ -152,6 +154,10 @@ class SkillService:
             )
         base_candidates = existing.candidates if existing is not None else ()
         created_at = existing.created_at if existing is not None else now
+        base_history = existing.provenance_history if existing is not None else ()
+        history = (
+            (*base_history, provenance) if provenance is not None else base_history
+        )
 
         promotion: PromotionResult | None = None
         if approval is None:
@@ -169,8 +175,17 @@ class SkillService:
         record = self._make_record(
             name=name,
             summary=summary,
-            dependencies=existing.dependencies if existing is not None else (),
-            provenance=existing.provenance if existing is not None else None,
+            dependencies=(
+                dependencies
+                if dependencies is not None
+                else (existing.dependencies if existing is not None else ())
+            ),
+            provenance=(
+                provenance
+                if provenance is not None
+                else (existing.provenance if existing is not None else None)
+            ),
+            provenance_history=history,
             release=release_state,
             candidates=candidates,
             created_at=created_at,
@@ -280,8 +295,15 @@ class SkillService:
             raise SkillNotFoundError(f"skill {name!r} is not registered")
         return record
 
-    def list_skills(self) -> tuple[SkillRecord, ...]:
-        return self._registry.list_skills()
+    def list_skills(
+        self, *, include_retired: bool = False
+    ) -> tuple[SkillRecord, ...]:
+        records = self._registry.list_skills()
+        if include_retired:
+            return records
+        return tuple(
+            record for record in records if record.status is RecordStatus.ACTIVE
+        )
 
     def _check_version_available(
         self,
@@ -318,6 +340,7 @@ class SkillService:
         summary: _Summary,
         dependencies: tuple[SkillName, ...],
         provenance: Provenance | None,
+        provenance_history: tuple[Provenance, ...],
         release: ReleaseState,
         candidates: tuple[CandidateRevision, ...],
         created_at: datetime,
@@ -331,6 +354,7 @@ class SkillService:
             metadata=summary.metadata,
             dependencies=dependencies,
             provenance=provenance,
+            provenance_history=provenance_history,
             release=release,
             candidates=candidates,
             created_at=created_at,

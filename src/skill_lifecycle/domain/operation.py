@@ -16,6 +16,7 @@ class OperationKind(StrEnum):
     DEDUPLICATE = "deduplicate"
     CONSOLIDATE = "consolidate"
     COMPOSE = "compose"
+    SPLIT = "split"
 
 
 def _unique_non_blank(values: tuple[str, ...], label: str) -> tuple[str, ...]:
@@ -32,17 +33,27 @@ class Provenance(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     operation: OperationKind
-    source_skills: tuple[SkillName, ...] = Field(min_length=2)
+    source_skills: tuple[SkillName, ...] = Field(min_length=1)
     result_name: SkillName
     task_sets: tuple[str, ...] = Field(min_length=1)
     rollback_version: SemVer
     dependencies: tuple[SkillName, ...] = ()
     components_retained: bool
+    reviewer: str | None = None
 
     @model_validator(mode="after")
     def _rules(self) -> Self:
+        if self.reviewer is not None and not self.reviewer.strip():
+            raise ValueError("reviewer must not be blank")
         if len(set(self.source_skills)) != len(self.source_skills):
             raise ValueError("source_skills must be unique")
+        if self.operation is OperationKind.SPLIT:
+            if len(self.source_skills) != 1:
+                raise ValueError("split provenance has exactly one source skill")
+            if self.result_name == self.source_skills[0]:
+                raise ValueError("a split result must differ from its source")
+        elif len(self.source_skills) < 2:
+            raise ValueError("merges require at least two source skills")
         if len(set(self.task_sets)) != len(self.task_sets):
             raise ValueError("task_sets must be unique")
         if self.components_retained != (self.operation is OperationKind.COMPOSE):
@@ -70,6 +81,8 @@ class MergePlan(BaseModel):
 
     @model_validator(mode="after")
     def _rules(self) -> Self:
+        if self.operation is OperationKind.SPLIT:
+            raise ValueError("splits use SplitPlan, not MergePlan")
         if len(set(self.sources)) != len(self.sources):
             raise ValueError("sources must be unique")
         result_is_source = self.result_name in self.sources
@@ -92,7 +105,7 @@ class MergePlan(BaseModel):
     def retains_components(self) -> bool:
         return self.operation is OperationKind.COMPOSE
 
-    def provenance(self) -> Provenance:
+    def provenance(self, *, reviewer: str | None = None) -> Provenance:
         return Provenance(
             operation=self.operation,
             source_skills=self.sources,
@@ -101,4 +114,45 @@ class MergePlan(BaseModel):
             rollback_version=self.rollback_version,
             dependencies=self.dependencies,
             components_retained=self.retains_components,
+            reviewer=reviewer,
+        )
+
+
+class SplitPlan(BaseModel):
+    """A validated proposal to split one skill into several new skills."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    source: SkillName
+    results: tuple[SkillName, ...] = Field(min_length=2)
+    task_sets: tuple[str, ...] = Field(min_length=1)
+    rollback_version: SemVer
+    notes: str | None = None
+
+    @field_validator("task_sets")
+    @classmethod
+    def _task_sets_valid(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        return _unique_non_blank(value, "task_sets")
+
+    @model_validator(mode="after")
+    def _rules(self) -> Self:
+        if len(set(self.results)) != len(self.results):
+            raise ValueError("results must be unique")
+        if self.source in self.results:
+            raise ValueError("a split result must differ from the source")
+        return self
+
+    def provenance_for(
+        self, result_name: SkillName, *, reviewer: str | None = None
+    ) -> Provenance:
+        if result_name not in self.results:
+            raise ValueError(f"{result_name!r} is not one of the split results")
+        return Provenance(
+            operation=OperationKind.SPLIT,
+            source_skills=(self.source,),
+            result_name=result_name,
+            task_sets=self.task_sets,
+            rollback_version=self.rollback_version,
+            components_retained=False,
+            reviewer=reviewer,
         )

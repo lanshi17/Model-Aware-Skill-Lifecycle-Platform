@@ -18,7 +18,12 @@ from skill_lifecycle.domain.evaluation import (
     UpgradeComparison,
 )
 from skill_lifecycle.domain.model import Capability, ModelProfile
-from skill_lifecycle.domain.operation import MergePlan, OperationKind, Provenance
+from skill_lifecycle.domain.operation import (
+    MergePlan,
+    OperationKind,
+    Provenance,
+    SplitPlan,
+)
 from skill_lifecycle.domain.resolver import AdapterPolicy, ResolvedSkill, resolve_skill
 from skill_lifecycle.domain.revision import (
     ApprovalDecision,
@@ -88,6 +93,7 @@ __all__ = [
     "SkillCore",
     "SkillDefinition",
     "SkillName",
+    "SplitPlan",
     "StaleCandidateError",
     "StepId",
     "UpgradeComparison",

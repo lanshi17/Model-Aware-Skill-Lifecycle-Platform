@@ -12,11 +12,13 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from skill_lifecycle.domain.errors import LifecycleError
+from skill_lifecycle.domain.operation import MergePlan, OperationKind, SplitPlan
 from skill_lifecycle.domain.revision import (
     ApprovalDecision,
     AssetKind,
     ValidationOutcome,
 )
+from skill_lifecycle.merge import MergeService
 from skill_lifecycle.service import (
     SkillNotFoundError,
     SkillService,
@@ -25,6 +27,7 @@ from skill_lifecycle.service import (
 from skill_lifecycle.spec.bundle import parse_skill_bundle
 from skill_lifecycle.spec.filesystem import load_skill_directory
 from skill_lifecycle.storage.git import GitContentStore
+from skill_lifecycle.storage.records import RecordStatus
 from skill_lifecycle.storage.sqlite import SqliteMetadataRegistry
 
 _DEFAULT_REPO = Path(".skill-lifecycle/repo")
@@ -39,6 +42,18 @@ def _open_service(repo: Path, database: Path) -> Iterator[SkillService]:
     registry = SqliteMetadataRegistry(database)
     try:
         yield SkillService(store, registry)
+    finally:
+        registry.close()
+
+
+@contextmanager
+def _open_merge(repo: Path, database: Path) -> Iterator[MergeService]:
+    database.parent.mkdir(parents=True, exist_ok=True)
+    store = GitContentStore(repo)
+    store.init()
+    registry = SqliteMetadataRegistry(database)
+    try:
+        yield MergeService(store, registry)
     finally:
         registry.close()
 
@@ -101,6 +116,10 @@ def _import(args: argparse.Namespace) -> int:
 def _list(args: argparse.Namespace) -> int:
     with _open_registry(args.database) as registry:
         records = registry.list_skills()
+    if not args.all:
+        records = tuple(
+            record for record in records if record.status is RecordStatus.ACTIVE
+        )
     if not records:
         print("no skills registered")
         return 0
@@ -111,7 +130,10 @@ def _list(args: argparse.Namespace) -> int:
             else "-"
         )
         pending = ",".join(item.version for item in record.candidates) or "-"
-        print(f"{record.name}\t{current}\tpending:{pending}\t{record.description}")
+        print(
+            f"{record.name}\t{current}\tpending:{pending}\t"
+            f"{record.status.value}\t{record.description}"
+        )
     return 0
 
 
@@ -163,6 +185,101 @@ def _approve(args: argparse.Namespace) -> int:
     return 0
 
 
+def _load_plan(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+def _merge(args: argparse.Namespace) -> int:
+    plan = MergePlan.model_validate_json(_load_plan(args.plan))
+    with _open_merge(args.repo, args.database) as merge:
+        if plan.operation is OperationKind.DEDUPLICATE:
+            if not args.approve or not args.reviewer:
+                raise SkillServiceError(
+                    "deduplicate requires --approve and --reviewer"
+                )
+            outcome = merge.merge(plan, reviewer=args.reviewer)
+        else:
+            if not (
+                args.result_dir
+                and args.version
+                and args.approve
+                and args.reviewer
+            ):
+                raise SkillServiceError(
+                    f"{plan.operation.value} requires --result-dir, --version, "
+                    "--approve, and --reviewer"
+                )
+            decision = ApprovalDecision(
+                asset_kind=AssetKind.SKILL,
+                asset_name=plan.result_name,
+                version=args.version,
+                replay=ValidationOutcome.PASSED,
+                approval=ValidationOutcome.PASSED,
+                reviewer=args.reviewer,
+                decided_at=datetime.now(UTC),
+                rationale=args.reason,
+            )
+            outcome = merge.merge(
+                plan,
+                version=args.version,
+                files=load_skill_directory(args.result_dir),
+                decision=decision,
+            )
+    print(f"{outcome.status}: {plan.operation.value} -> {plan.result_name}")
+    if outcome.retired:
+        print(f"retired: {', '.join(outcome.retired)}")
+    if outcome.record is not None and outcome.record.release.current is not None:
+        print(f"current: {outcome.record.release.current.version}")
+    return 0
+
+
+def _pairs(specs: Sequence[str] | None, flag: str) -> dict[str, str]:
+    pairs: dict[str, str] = {}
+    for spec in specs or ():
+        name, separator, value = spec.partition("=")
+        if not separator or not name or not value:
+            raise SkillServiceError(f"{flag} expects NAME=VALUE, got {spec!r}")
+        if name in pairs:
+            raise SkillServiceError(f"{flag} repeats {name!r}")
+        pairs[name] = value
+    return pairs
+
+
+def _split(args: argparse.Namespace) -> int:
+    plan = SplitPlan.model_validate_json(_load_plan(args.plan))
+    result_dirs = _pairs(args.result, "--result")
+    versions = _pairs(args.version, "--version")
+    bundles = {
+        name: load_skill_directory(Path(directory))
+        for name, directory in result_dirs.items()
+    }
+    decisions = None
+    if args.approve:
+        if not args.reviewer:
+            raise SkillServiceError("--approve requires --reviewer")
+        decisions = {
+            name: ApprovalDecision(
+                asset_kind=AssetKind.SKILL,
+                asset_name=name,
+                version=versions[name],
+                replay=ValidationOutcome.PASSED,
+                approval=ValidationOutcome.PASSED,
+                reviewer=args.reviewer,
+                decided_at=datetime.now(UTC),
+                rationale=args.reason,
+            )
+            for name in plan.results
+            if name in versions
+        }
+    with _open_merge(args.repo, args.database) as merge:
+        outcome = merge.split(
+            plan, bundles=bundles, versions=versions, decisions=decisions
+        )
+    for name, result in outcome.results.items():
+        print(f"{result.status}: {name}@{versions[name]}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="skill-lifecycle",
@@ -188,7 +305,38 @@ def build_parser() -> argparse.ArgumentParser:
 
     list_parser = subparsers.add_parser("list", help="list registered skills")
     list_parser.add_argument("--database", type=Path, default=_DEFAULT_DATABASE)
+    list_parser.add_argument(
+        "--all", action="store_true", help="include retired skills"
+    )
     list_parser.set_defaults(handler=_list)
+
+    merge_parser = subparsers.add_parser(
+        "merge", help="execute a deduplicate/consolidate/compose plan"
+    )
+    merge_parser.add_argument("--plan", type=Path, required=True)
+    merge_parser.add_argument("--result-dir", type=Path)
+    merge_parser.add_argument("--version")
+    merge_parser.add_argument("--approve", action="store_true")
+    merge_parser.add_argument("--reviewer")
+    merge_parser.add_argument("--reason")
+    merge_parser.add_argument("--repo", type=Path, default=_DEFAULT_REPO)
+    merge_parser.add_argument("--database", type=Path, default=_DEFAULT_DATABASE)
+    merge_parser.set_defaults(handler=_merge)
+
+    split_parser = subparsers.add_parser(
+        "split", help="publish one skill per split result"
+    )
+    split_parser.add_argument("--plan", type=Path, required=True)
+    split_parser.add_argument(
+        "--result", action="append", metavar="NAME=DIR", required=True
+    )
+    split_parser.add_argument("--version", action="append", metavar="NAME=VERSION")
+    split_parser.add_argument("--approve", action="store_true")
+    split_parser.add_argument("--reviewer")
+    split_parser.add_argument("--reason")
+    split_parser.add_argument("--repo", type=Path, default=_DEFAULT_REPO)
+    split_parser.add_argument("--database", type=Path, default=_DEFAULT_DATABASE)
+    split_parser.set_defaults(handler=_split)
 
     show = subparsers.add_parser("show", help="print one skill record as JSON")
     show.add_argument("name")
