@@ -902,6 +902,7 @@ def _visualize(args: argparse.Namespace) -> int:
         database=args.database,
         repo=args.repo,
         event_log=args.event_log,
+        output_format=args.format,
     )
     _print_visualization(result, as_json=args.json)
     return 0
@@ -2576,7 +2577,7 @@ def build_parser() -> argparse.ArgumentParser:
     visualize_parser = subparsers.add_parser(
         "visualize",
         aliases=["dashboard"],
-        help="render a self-contained HTML statistics dashboard",
+        help="render a self-contained HTML or SVG statistics dashboard",
     )
     _add_repo_database_arguments(visualize_parser)
     _add_events_ledger_arguments(visualize_parser)
@@ -2584,7 +2585,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--output",
         type=Path,
         default=_DEFAULT_DASHBOARD,
-        help="HTML output path (default: .skill-lifecycle/dashboard.html)",
+        help="dashboard output path (default: .skill-lifecycle/dashboard.html)",
+    )
+    visualize_parser.add_argument(
+        "--format",
+        choices=("html", "svg"),
+        default="html",
+        help="output format: html dashboard or standalone SVG (default: html)",
     )
     visualize_parser.add_argument("--json", action="store_true")
     visualize_parser.set_defaults(handler=_visualize)

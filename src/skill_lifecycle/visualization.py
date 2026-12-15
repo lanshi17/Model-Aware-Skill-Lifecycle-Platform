@@ -486,24 +486,68 @@ def _discovery_body(data: DashboardData) -> str:
     return "".join(parts)
 
 
-def _composite_svg(data: DashboardData) -> str:
+def _composite_panels(data: DashboardData) -> str:
     x1 = 20
     x2 = x1 + _PANEL_WIDTH + _PANEL_GAP
     y1 = 20
     y2 = y1 + _PANEL_HEIGHT + _PANEL_GAP
     y3 = y2 + _PANEL_HEIGHT + _PANEL_GAP
-    panels = (
-        _panel(x1, y1, "Top skills by reads", _top_skills_body(data)),
-        _panel(x2, y1, "Read activity · 14 days", _activity_body(data)),
-        _panel(x1, y2, "Usage score & search priority", _search_body(data)),
-        _panel(x2, y2, "Agent roots", _agent_body(data)),
-        _panel(x1, y3, "Management state", _management_body(data)),
-        _panel(x2, y3, "Discovery & audit", _discovery_body(data)),
+    return "".join(
+        (
+            _panel(x1, y1, "Top skills by reads", _top_skills_body(data)),
+            _panel(x2, y1, "Read activity · 14 days", _activity_body(data)),
+            _panel(x1, y2, "Usage score & search priority", _search_body(data)),
+            _panel(x2, y2, "Agent roots", _agent_body(data)),
+            _panel(x1, y3, "Management state", _management_body(data)),
+            _panel(x2, y3, "Discovery & audit", _discovery_body(data)),
+        )
     )
+
+
+def _composite_svg(data: DashboardData) -> str:
     return (
         '<svg class="composite" viewBox="0 0 1200 760" '
         'role="img" aria-label="Skill library statistics composite">'
-        + "".join(panels)
+        + _composite_panels(data)
+        + "</svg>"
+    )
+
+
+_STANDALONE_SVG_STYLE = """
+svg {
+  --bg: #f5f7fb;
+  --panel: #ffffff;
+  --panel-2: #eef2fb;
+  --text: #17203a;
+  --muted: #60708f;
+  --border: #d8e0f0;
+  --accent: #3b5bdb;
+  --success: #15803d;
+  --warning: #b45309;
+  --error: #b91c1c;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
+}
+.panel { fill: var(--panel-2); stroke: var(--border); stroke-width: 1; }
+.panel-title { fill: var(--text); font-size: 12px; font-weight: 700; }
+.panel-label { fill: var(--text); font-size: 10.5px; }
+.panel-value { fill: var(--muted); font-size: 10px; }
+.panel-tick { fill: var(--muted); font-size: 9px; }
+.muted-svg { fill: var(--muted); font-size: 11px; }
+.segment-text { fill: #081021; font-size: 10px; font-weight: 700; }
+.primary-bar { fill: var(--accent); opacity: .9; }
+.priority-bar { fill: var(--warning); opacity: .85; }
+.axis { stroke: var(--border); stroke-width: 1; }
+"""
+
+
+def _standalone_svg(data: DashboardData) -> str:
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 760" '
+        'width="1200" height="760" role="img" '
+        'aria-label="Skill library statistics composite">'
+        f"<style>{_STANDALONE_SVG_STYLE}</style>"
+        f'<rect width="1200" height="760" rx="18" fill="var(--bg)"/>'
+        + _composite_panels(data)
         + "</svg>"
     )
 
@@ -746,8 +790,11 @@ def write_dashboard(
     database: Path | str,
     repo: Path | str,
     event_log: Path | None = None,
+    output_format: str = "html",
 ) -> VisualizationResult:
-    """Build statistics and write one self-contained HTML dashboard."""
+    """Build statistics and write a self-contained HTML or SVG dashboard."""
+    if output_format not in {"html", "svg"}:
+        raise ValueError("output_format must be 'html' or 'svg'")
     data = build_dashboard_data(
         skills_root=skills_root,
         database=database,
@@ -756,7 +803,12 @@ def write_dashboard(
     )
     target = Path(output).expanduser()
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(_render_dashboard(data), encoding="utf-8")
+    rendered = (
+        _render_dashboard(data)
+        if output_format == "html"
+        else _standalone_svg(data)
+    )
+    target.write_text(rendered, encoding="utf-8")
     central = _central_skills(data.discovery)
     released = sum(1 for skill in central if skill.management == "released")
     return VisualizationResult(

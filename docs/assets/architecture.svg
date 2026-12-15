@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" width="1200" height="500" role="img" aria-label="Model-Aware Skill Lifecycle architecture">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#7c8aa8"/>
+    </marker>
+  </defs>
+  <rect width="1200" height="500" rx="20" fill="#f5f7fb"/>
+  <text x="40" y="44" fill="#17203a" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="19" font-weight="700">Model-Aware Skill Lifecycle</text>
+  <text x="1160" y="44" text-anchor="end" fill="#60708f" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="13">local-first · approval-gated · multi-agent</text>
+
+  <!-- top row -->
+  <g font-family="Inter, ui-sans-serif, system-ui, sans-serif">
+    <rect x="40" y="86" width="240" height="110" rx="16" fill="#ffffff" stroke="#d8e0f0"/>
+    <rect x="40" y="102" width="5" height="78" rx="2.5" fill="#3b5bdb"/>
+    <text x="66" y="130" fill="#17203a" font-size="15" font-weight="700">Central Skill Library</text>
+    <text x="66" y="154" fill="#60708f" font-size="12">~/.agents/skills</text>
+    <text x="66" y="174" fill="#60708f" font-size="12">SKILL.md · references · scripts</text>
+
+    <rect x="320" y="86" width="240" height="110" rx="16" fill="#ffffff" stroke="#d8e0f0"/>
+    <rect x="320" y="102" width="5" height="78" rx="2.5" fill="#7c3aed"/>
+    <text x="346" y="130" fill="#17203a" font-size="15" font-weight="700">Registry + Git</text>
+    <text x="346" y="154" fill="#60708f" font-size="12">SQLite / in-memory metadata</text>
+    <text x="346" y="174" fill="#60708f" font-size="12">version tags · audit · rollback</text>
+
+    <rect x="600" y="86" width="240" height="110" rx="16" fill="#ffffff" stroke="#d8e0f0"/>
+    <rect x="600" y="102" width="5" height="78" rx="2.5" fill="#0ea5e9"/>
+    <text x="626" y="130" fill="#17203a" font-size="15" font-weight="700">Model-Aware Resolver</text>
+    <text x="626" y="154" fill="#60708f" font-size="12">shared Core + model Adapter</text>
+    <text x="626" y="174" fill="#60708f" font-size="12">capability profiles</text>
+
+    <rect x="880" y="86" width="240" height="110" rx="16" fill="#ffffff" stroke="#d8e0f0"/>
+    <rect x="880" y="102" width="5" height="78" rx="2.5" fill="#15803d"/>
+    <text x="906" y="130" fill="#17203a" font-size="15" font-weight="700">Agent Runtimes</text>
+    <text x="906" y="154" fill="#60708f" font-size="12">Claude · Codex · OpenCode</text>
+    <text x="906" y="174" fill="#60708f" font-size="12">execution + traces</text>
+  </g>
+
+  <!-- top arrows -->
+  <line x1="284" y1="141" x2="314" y2="141" stroke="#7c8aa8" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="564" y1="141" x2="594" y2="141" stroke="#7c8aa8" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="844" y1="141" x2="874" y2="141" stroke="#7c8aa8" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- vertical arrows -->
+  <line x1="1000" y1="200" x2="1000" y2="304" stroke="#7c8aa8" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="1012" y="256" fill="#60708f" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="12">traces · read events</text>
+  <line x1="160" y1="310" x2="160" y2="202" stroke="#7c8aa8" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="172" y="256" fill="#60708f" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="12">publish / rollback</text>
+
+  <!-- bottom row -->
+  <g font-family="Inter, ui-sans-serif, system-ui, sans-serif">
+    <rect x="880" y="310" width="240" height="110" rx="16" fill="#ffffff" stroke="#d8e0f0"/>
+    <rect x="880" y="326" width="5" height="78" rx="2.5" fill="#d97706"/>
+    <text x="906" y="354" fill="#17203a" font-size="15" font-weight="700">Events &amp; Usage</text>
+    <text x="906" y="378" fill="#60708f" font-size="12">read / search ledger · BM25</text>
+    <text x="906" y="398" fill="#60708f" font-size="12">usage score · search bias · devices</text>
+
+    <rect x="600" y="310" width="240" height="110" rx="16" fill="#ffffff" stroke="#d8e0f0"/>
+    <rect x="600" y="326" width="5" height="78" rx="2.5" fill="#0891b2"/>
+    <text x="626" y="354" fill="#17203a" font-size="15" font-weight="700">Evaluation</text>
+    <text x="626" y="378" fill="#60708f" font-size="12">6-config model upgrade replay</text>
+    <text x="626" y="398" fill="#60708f" font-size="12">lift · cost · p95 · bootstrap</text>
+
+    <rect x="320" y="310" width="240" height="110" rx="16" fill="#ffffff" stroke="#d8e0f0"/>
+    <rect x="320" y="326" width="5" height="78" rx="2.5" fill="#db2777"/>
+    <text x="346" y="354" fill="#17203a" font-size="15" font-weight="700">External Optimizer</text>
+    <text x="346" y="378" fill="#60708f" font-size="12">SkillOpt · GEPA · custom wrapper</text>
+    <text x="346" y="398" fill="#60708f" font-size="12">proposes pending candidates only</text>
+
+    <rect x="40" y="310" width="240" height="110" rx="16" fill="#ffffff" stroke="#d8e0f0"/>
+    <rect x="40" y="326" width="5" height="78" rx="2.5" fill="#16a34a"/>
+    <text x="66" y="354" fill="#17203a" font-size="15" font-weight="700">Approval &amp; Release</text>
+    <text x="66" y="378" fill="#60708f" font-size="12">independent replay + approval gate</text>
+    <text x="66" y="398" fill="#60708f" font-size="12">non-destructive retirement</text>
+  </g>
+
+  <!-- bottom arrows (right to left) -->
+  <line x1="876" y1="365" x2="846" y2="365" stroke="#7c8aa8" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="596" y1="365" x2="566" y2="365" stroke="#7c8aa8" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="316" y1="365" x2="286" y2="365" stroke="#7c8aa8" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <text x="600" y="466" text-anchor="middle" fill="#60708f" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="12">Execution feeds observability · evaluation turns feedback into candidates · approval keeps the published library safe</text>
+</svg>

@@ -143,6 +143,64 @@ def test_visualize_writes_composite_dashboard(
     assert "https://" not in html
 
 
+def test_visualize_writes_standalone_svg(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = tmp_path / "skills"
+    alpha = _write_skill(root, "alpha")
+    repo = tmp_path / "repo"
+    database = tmp_path / "registry.db"
+    event_log = Path(os.environ["SKILL_LIFECYCLE_EVENTS"])
+    _import_skill(alpha, repo=repo, database=database)
+    capsys.readouterr()
+    claude = tmp_path / "claude-skills"
+    claude.mkdir()
+    (claude / "alpha").symlink_to(root / "alpha", target_is_directory=True)
+    monkeypatch.setenv(
+        "SKILL_LIFECYCLE_AGENT_ROOTS",
+        json.dumps({"claude": str(claude)}),
+    )
+    hook_target = Path(os.environ["SKILL_LIFECYCLE_HOOK_DST"])
+    hook_target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(hook_source(), hook_target)
+    output = tmp_path / "dashboard.svg"
+
+    code = main(
+        [
+            "visualize",
+            "--skills-root",
+            str(root),
+            "--database",
+            str(database),
+            "--repo",
+            str(repo),
+            "--event-log",
+            str(event_log),
+            "--output",
+            str(output),
+            "--format",
+            "svg",
+            "--json",
+        ]
+    )
+    assert code == 0
+    result = _last_json(capsys)
+    assert result["output"] == str(output)
+    assert output.is_file()
+    svg = output.read_text(encoding="utf-8")
+    assert svg.startswith("<svg ")
+    assert 'xmlns="http://www.w3.org/2000/svg"' in svg
+    assert 'viewBox="0 0 1200 760"' in svg
+    assert svg.count('class="panel"') == 6
+    assert "<style>" in svg
+    assert "Top skills by reads" in svg
+    assert "Discovery &amp; audit" in svg
+    assert "<script" not in svg
+    assert "<!doctype html>" not in svg
+
+
 def test_visualize_text_summary(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
