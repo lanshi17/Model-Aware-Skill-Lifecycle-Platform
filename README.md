@@ -86,9 +86,12 @@ scripts/bootstrap.sh --reviewer YOUR_NAME
 - 自动审批记录的 reviewer 默认为 `$SKILL_LIFECYCLE_REVIEWER` 或 `$USER`。
 
 平台统一管理技能库自举脚本：`scripts/bootstrap.sh` 会调用
-`skill-lifecycle library install-bootstrap` 把可移植启动器写入
-`<skills-root>/bootstrap.sh`（手动刷新可运行
-`uv run skill-lifecycle library install-bootstrap --skills-root ~/.agents/skills`）。
+`skill-lifecycle library install-bootstrap --sync-repo` 把可移植启动器写入
+`<skills-root>/bootstrap.sh`；若技能库本身是 Git 仓库，init 会自动拉取（工作区干净时）、
+只提交该启动器变更并推送到上游分支（可用 `--no-repo-sync` 关闭）。
+设置 `SKILL_LIFECYCLE_SKILLS_REPO` 可在技能库根目录缺失或为空时自动克隆技能库仓库。
+手动刷新可运行
+`uv run skill-lifecycle library install-bootstrap --skills-root ~/.agents/skills --sync-repo`。
 如果新机器只拉取了技能库，可在技能库根目录直接运行 `./bootstrap.sh`，它会自动克隆本平台并执行上述初始化。
 
 接管你现有的技能库（默认 `~/.agents/skills/`）：

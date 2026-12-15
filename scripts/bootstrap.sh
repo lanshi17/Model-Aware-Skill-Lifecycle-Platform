@@ -6,9 +6,11 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 
 skills_root="${SKILL_LIFECYCLE_SKILLS_ROOT:-$HOME/.agents/skills}"
+skills_repo="${SKILL_LIFECYCLE_SKILLS_REPO:-}"
 reviewer="${SKILL_LIFECYCLE_REVIEWER:-${USER:-$(id -un)}}"
 approve_mode=auto # auto: approve only on an empty/new registry; always; never
 install_cli=1
+sync_library_repo=1
 
 usage() {
   cat <<'EOF'
@@ -22,8 +24,14 @@ On a new machine with an already-managed skills library cloned to the skills
 root, the first run publishes the imported candidates automatically. Subsequent
 runs stage changes as pending unless --approve is passed.
 
+When the skills root is a Git repository, the launcher refresh is pulled (if
+clean), committed, and pushed to its upstream branch. Set
+SKILL_LIFECYCLE_SKILLS_REPO to clone the library automatically when the root is
+missing or empty.
+
 Options:
   --skills-root DIR   Managed skills root (default: $SKILL_LIFECYCLE_SKILLS_ROOT or ~/.agents/skills)
+  --no-repo-sync      Do not pull/commit/push the skill library Git repository
   --approve           Auto-approve candidates staged by this run even when the
                       registry already has records
   --no-approve        Never auto-approve; leave staged candidates pending
@@ -60,6 +68,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --no-install)
       install_cli=0
+      shift
+      ;;
+    --no-repo-sync)
+      sync_library_repo=0
       shift
       ;;
     -h|--help)
@@ -124,10 +136,26 @@ else
   exit 1
 fi
 
+if [[ -n "$skills_repo" && ! -d "$skills_root/.git" ]]; then
+  if [[ -d "$skills_root" && -n "$(ls -A "$skills_root" 2>/dev/null)" ]]; then
+    echo "error: $skills_root is not empty and is not a Git repository" >&2
+    exit 1
+  fi
+  if ! command -v git >/dev/null 2>&1; then
+    echo "error: git is required to clone SKILL_LIFECYCLE_SKILLS_REPO" >&2
+    exit 1
+  fi
+  mkdir -p "$(dirname -- "$skills_root")"
+  git clone "$skills_repo" "$skills_root"
+fi
 mkdir -p "$skills_root"
 cd "$REPO_ROOT"
 
-"${cli[@]}" library install-bootstrap --skills-root "$skills_root" --json
+if [[ "$sync_library_repo" -eq 1 ]]; then
+  "${cli[@]}" library install-bootstrap --skills-root "$skills_root" --sync-repo --json
+else
+  "${cli[@]}" library install-bootstrap --skills-root "$skills_root" --json
+fi
 
 registry_empty=0
 if [[ ! -f .skill-lifecycle/registry.db ]] \

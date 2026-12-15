@@ -74,6 +74,7 @@ from skill_lifecycle.installed import (
     sync_installed,
 )
 from skill_lifecycle.library_bootstrap import install_library_bootstrap
+from skill_lifecycle.library_repo import install_library_bootstrap_in_repo
 from skill_lifecycle.merge import MergeOutcome, MergeService, SplitOutcome
 from skill_lifecycle.optimization import (
     OptimizationError,
@@ -483,20 +484,27 @@ def _events_install_hook(args: argparse.Namespace) -> int:
 
 
 def _library_install_bootstrap(args: argparse.Namespace) -> int:
-    destination = install_library_bootstrap(
-        skills_root=args.skills_root,
-        destination=args.destination,
-    )
-    if args.json:
-        print(
-            json.dumps(
-                {"bootstrap": str(destination)},
-                indent=2,
-                sort_keys=True,
-            )
+    if args.sync_repo:
+        destination, report = install_library_bootstrap_in_repo(
+            skills_root=args.skills_root,
+            destination=args.destination,
         )
     else:
+        destination = install_library_bootstrap(
+            skills_root=args.skills_root,
+            destination=args.destination,
+        )
+        report = None
+    if args.json:
+        payload: dict[str, object] = {"bootstrap": str(destination)}
+        if report is not None:
+            payload["repo"] = asdict(report)
+        print(json.dumps(payload, indent=2, sort_keys=True))
+    else:
         print(f"bootstrap installed: {destination}")
+        if report is not None:
+            for note in report.notes:
+                print(f"repo: {note}", file=sys.stderr)
     return 0
 
 
@@ -2684,6 +2692,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--destination",
         type=Path,
         help="default: <skills-root>/bootstrap.sh",
+    )
+    library_install.add_argument(
+        "--sync-repo",
+        action="store_true",
+        help=(
+            "when the skills root is a Git repository, pull (if clean), "
+            "commit the refreshed bootstrap.sh, and push to upstream"
+        ),
     )
     library_install.add_argument("--json", action="store_true")
     library_install.set_defaults(handler=_library_install_bootstrap)

@@ -245,8 +245,13 @@ scripts/bootstrap.sh --no-approve
 `bootstrap.sh` 自动刷新；也可手动执行：
 
 ```bash
-skill-lifecycle library install-bootstrap --skills-root ~/.agents/skills --json
+skill-lifecycle library install-bootstrap --skills-root ~/.agents/skills --sync-repo --json
 ```
+
+当 `<skills-root>` 是 Git 仓库时，`--sync-repo` 会在工作区干净时执行 `git pull --ff-only`，
+随后仅提交 `bootstrap.sh` 并推送到当前分支上游；存在无关未提交改动时跳过 pull，
+不影响其提交。平台 init 默认开启该行为，可用 `scripts/bootstrap.sh --no-repo-sync` 关闭。
+设置 `SKILL_LIFECYCLE_SKILLS_REPO` 可在技能库根目录不存在或为空时自动 `git clone`。
 
 只拉取技能库、尚未安装平台的新机器可直接在技能库根目录运行：
 
