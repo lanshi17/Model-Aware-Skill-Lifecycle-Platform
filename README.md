@@ -128,7 +128,7 @@ uv run skill-lifecycle visualize --output .skill-lifecycle/dashboard.html
 | 历史读取 | **176** 次读取 · 29 个被读取技能 · 3 台设备 |
 | 自动发现 | **92** 个发现项，覆盖中心库与 Agent 根 |
 | 审计结果 | `warn`：0 errors / 3 warnings（未托管 `cpp-anything` 重复项） |
-| 自动化验证 | **356 passed** · ruff 通过 · mypy 通过 |
+| 自动化验证 | **416 passed** · branch coverage **95.49%** · ruff 通过 · mypy 通过 |
 
 ## 设计原则
 
@@ -160,10 +160,11 @@ uv run skill-lifecycle visualize --output .skill-lifecycle/dashboard.html
 ```bash
 uv run ruff check .
 uv run mypy src tests
-uv run pytest -q
+uv run coverage run --branch -m pytest -q
+uv run coverage report
 ```
 
-CI 等价命令对应 `.github/workflows/ci.yml`：`uv sync --locked` → ruff → mypy → pytest（Python 3.11）。
+CI 等价命令对应 `.github/workflows/ci.yml`：`uv sync --locked` → ruff → mypy → pytest + branch coverage（Python 3.11）。覆盖率按项目配置 `fail_under = 95` 作为门禁。
 
 ## 文档与样例
 

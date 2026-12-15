@@ -50,7 +50,8 @@ Optimizer contract: `SubprocessOptimizer` sends one `OptimizerRequest` JSON obje
 - Run tests: `uv run pytest`
 - Lint: `uv run ruff check .`
 - Type-check: `uv run mypy src tests`
-- CI equivalent (Python 3.11): `.github/workflows/ci.yml` runs `uv sync --locked`, then ruff, mypy, and pytest.
+- CI equivalent (Python 3.11): `.github/workflows/ci.yml` runs `uv sync --locked`, then ruff, mypy, and pytest with branch coverage.
+- Coverage: `uv run coverage run --branch -m pytest -q && uv run coverage report` (configured in `pyproject.toml` with `fail_under = 95`).
 - CLI: `uv run skill-lifecycle --help`; runtime state defaults to `.skill-lifecycle/` (ignored).
 - Sample validation: `uv run skill-lifecycle validate skills/medical-literature` and `uv run skill-lifecycle validate skills/clinical-trial-extraction`; full sample lifecycle test: `uv run pytest -q tests/test_sample_assets.py`.
 - Installed skills/events: `uv run skill-lifecycle sync --dry-run --json` (default `~/.agents/skills/`), `uv run skill-lifecycle sync --apply`, `uv run skill-lifecycle events summary --json`, `uv run skill-lifecycle events list --skill NAME --json`, `uv run skill-lifecycle events install-hook`.

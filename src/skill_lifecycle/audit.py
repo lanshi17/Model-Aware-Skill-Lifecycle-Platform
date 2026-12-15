@@ -9,7 +9,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from skill_lifecycle.agents import plan_agent_roots
-from skill_lifecycle.discovery import DiscoveryReport, discover_skills
+from skill_lifecycle.discovery import DiscoveryError, DiscoveryReport, discover_skills
 from skill_lifecycle.domain.errors import LifecycleError
 from skill_lifecycle.events import (
     LifecycleEvent,
@@ -513,11 +513,24 @@ def build_audit_report(
         database=database_path,
         findings=findings,
     )
-    discovery = discover_skills(
-        skills_root=root,
-        database=database_path,
-    )
-    discovered = _discovery_findings(discovery, findings)
+    discovered = 0
+    if root.is_dir():
+        try:
+            discovery = discover_skills(
+                skills_root=root,
+                database=database_path,
+            )
+        except DiscoveryError as exc:
+            findings.append(
+                _finding(
+                    "error",
+                    "discovery_unavailable",
+                    str(exc),
+                    path=root,
+                )
+            )
+        else:
+            discovered = _discovery_findings(discovery, findings)
     _hook_findings(findings)
     ledger_path = _event_ledger_findings(
         skills_root=root,

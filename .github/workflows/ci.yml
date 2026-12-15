@@ -35,5 +35,7 @@ jobs:
       - name: Type-check
         run: uv run mypy src tests
 
-      - name: Test
-        run: uv run pytest
+      - name: Test with coverage
+        run: |
+          uv run coverage run --branch -m pytest -q
+          uv run coverage report
