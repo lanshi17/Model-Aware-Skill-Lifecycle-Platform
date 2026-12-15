@@ -321,6 +321,60 @@ def test_events_cli_share_and_read_shared_ledger(
     assert "added=0" in capsys.readouterr().out
 
 
+def test_shared_ledger_auto_detected_from_skills_root_library_dir(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = tmp_path / "skills"
+    _write_skill(root, "alpha")
+    shared = root / ".skill-lifecycle-shared"
+    shared.mkdir(parents=True)
+    local = Path(os.environ["SKILL_LIFECYCLE_EVENTS"])
+    base = datetime(2026, 1, 1, tzinfo=UTC)
+    EventLedger(local).append_event(
+        EventKind.SKILL_READ,
+        skill="alpha",
+        device="dev-a",
+        ts=base,
+        data={},
+    )
+    EventLedger(shared / "dev-b.jsonl").append_event(
+        EventKind.SKILL_READ,
+        skill="alpha",
+        device="dev-b",
+        ts=base + timedelta(minutes=1),
+        data={},
+    )
+
+    report = build_usage_report(skills_root=root, event_log=local)
+    assert report.total_calls == 2
+    assert report.devices == ("dev-a", "dev-b")
+    local_report = build_usage_report(
+        skills_root=root,
+        event_log=local,
+        local_only=True,
+    )
+    assert local_report.total_calls == 1
+
+    assert (
+        main(
+            [
+                "events",
+                "summary",
+                "--skills-root",
+                str(root),
+                "--event-log",
+                str(local),
+                "--json",
+            ]
+        )
+        == 0
+    )
+    payload = _last_json(capsys)
+    assert payload["shared_ledger"] == str(shared)
+    assert payload["summary"]["total"] == 2
+
+
 def test_usage_report_merges_shared_ledger_and_honors_local_only(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -513,5 +567,7 @@ def test_sync_and_search_mirror_events_to_shared_ledger(
 def test_hook_template_supports_shared_ledger() -> None:
     content = hook_source().read_text(encoding="utf-8")
     assert "SKILL_LIFECYCLE_SHARED_LEDGER" in content
+    assert ".skill-lifecycle-shared" in content
+    assert "existsSync" in content
     assert "ledgerPaths" in content
     assert "SKILL_LIFECYCLE_EVENTS" in content

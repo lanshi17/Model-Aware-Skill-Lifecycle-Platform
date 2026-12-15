@@ -79,16 +79,24 @@ def device_id() -> str:
 
 def resolve_shared_ledger(
     shared_ledger: Path | str | None = None,
+    *,
+    skills_root: Path | str | None = None,
 ) -> Path | None:
-    """Resolve the shared ledger directory; explicit arg wins over env."""
+    """Resolve the shared ledger directory; explicit arg wins over env/config."""
     if shared_ledger is not None:
         return Path(shared_ledger).expanduser()
     override = os.environ.get("SKILL_LIFECYCLE_SHARED_LEDGER")
-    if not override:
-        return None
-    if override.strip().lower() in _OFF_VALUES:
-        return None
-    return Path(override).expanduser()
+    if override:
+        if override.strip().lower() in _OFF_VALUES:
+            return None
+        return Path(override).expanduser()
+    root = (
+        default_skills_root()
+        if skills_root is None
+        else Path(skills_root).expanduser()
+    )
+    candidate = root / ".skill-lifecycle-shared"
+    return candidate if candidate.is_dir() else None
 
 
 def shared_ledger_shard(
@@ -278,6 +286,7 @@ def read_ledger_events(
     event_log: Path | str | None,
     shared_ledger: Path | str | None = None,
     *,
+    skills_root: Path | str | None = None,
     skill: str | None = None,
     event: EventKind | None = None,
     since: datetime | None = None,
@@ -288,7 +297,7 @@ def read_ledger_events(
         local_events = EventLedger(event_log).read(
             skill=skill, event=event, since=since
         )
-    directory = resolve_shared_ledger(shared_ledger)
+    directory = resolve_shared_ledger(shared_ledger, skills_root=skills_root)
     if directory is None:
         return local_events
     shared_events: list[LifecycleEvent] = []
@@ -305,9 +314,11 @@ def read_ledger_events(
 def append_shared_event(
     event: LifecycleEvent,
     shared_ledger: Path | str | None = None,
+    *,
+    skills_root: Path | str | None = None,
 ) -> Path | None:
     """Append one event to this device's shard when a shared ledger is set."""
-    directory = resolve_shared_ledger(shared_ledger)
+    directory = resolve_shared_ledger(shared_ledger, skills_root=skills_root)
     if directory is None:
         return None
     shard = shared_ledger_shard(directory)
@@ -496,11 +507,11 @@ def share_events_with_shared_ledger(
     log_path = resolve_event_log(explicit, skills_root=root)
     if log_path is None:
         raise EventLedgerError("event ledger is disabled by SKILL_LIFECYCLE_EVENTS")
-    directory = resolve_shared_ledger(shared_ledger)
+    directory = resolve_shared_ledger(shared_ledger, skills_root=root)
     if directory is None:
         raise EventLedgerError(
-            "shared ledger is not configured; set SKILL_LIFECYCLE_SHARED_LEDGER "
-            "or pass --shared-ledger"
+            "shared ledger is not configured; set SKILL_LIFECYCLE_SHARED_LEDGER, "
+            "pass --shared-ledger, or create <skills-root>/.skill-lifecycle-shared"
         )
     local_events = dedupe_events(EventLedger(log_path).read())
     shard = shared_ledger_shard(directory)

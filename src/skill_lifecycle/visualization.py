@@ -67,7 +67,10 @@ def _read_activity(
 ) -> tuple[ReadActivity, ...]:
     log_path = resolve_event_log(event_log, skills_root=skills_root)
     events = read_ledger_events(
-        log_path, shared_ledger, event=EventKind.SKILL_READ
+        log_path,
+        shared_ledger,
+        skills_root=skills_root,
+        event=EventKind.SKILL_READ,
     )
     if not events:
         return ()

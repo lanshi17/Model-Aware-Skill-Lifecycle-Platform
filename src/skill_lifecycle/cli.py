@@ -203,7 +203,7 @@ def _emit_event(
         path: Path | None = event_log.expanduser()
     else:
         path = resolve_event_log(skills_root=skills_root)
-    shared = resolve_shared_ledger(shared_ledger)
+    shared = resolve_shared_ledger(shared_ledger, skills_root=skills_root)
     if path is None and shared is None:
         return
     try:
@@ -326,7 +326,7 @@ def _sync_with_backend(
         if registry is not None:
             registry.close()
     if not args.dry_run:
-        shared = resolve_shared_ledger(args.shared_ledger)
+        shared = resolve_shared_ledger(args.shared_ledger, skills_root=root)
         if shared is not None:
             for event in result.events:
                 with suppress(LifecycleError):
@@ -419,7 +419,9 @@ def _events_list(args: argparse.Namespace) -> int:
         raise EventLedgerError("--limit must be non-negative")
     since = parse_since(args.since)
     event_filter = EventKind(args.event) if args.event else None
-    shared = resolve_shared_ledger(args.shared_ledger)
+    shared = resolve_shared_ledger(
+        args.shared_ledger, skills_root=_resolved_skills_root(args)
+    )
     events = read_ledger_events(
         ledger.path,
         shared,
@@ -498,7 +500,9 @@ def _events_summary(args: argparse.Namespace) -> int:
     ensure_hook()
     ledger = _events_ledger(args)
     since = parse_since(args.since)
-    shared = resolve_shared_ledger(args.shared_ledger)
+    shared = resolve_shared_ledger(
+        args.shared_ledger, skills_root=_resolved_skills_root(args)
+    )
     summary = summarize_events(
         read_ledger_events(ledger.path, shared, since=since)
     )

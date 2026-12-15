@@ -480,6 +480,7 @@ class _ReadSignals:
 def _platform_event_paths(
     platform_log: Path | None,
     *,
+    skills_root: Path,
     shared_ledger: Path | str | None,
     local_only: bool,
 ) -> tuple[Path, ...]:
@@ -487,7 +488,7 @@ def _platform_event_paths(
     if platform_log is not None and platform_log.exists():
         paths.append(platform_log)
     if not local_only:
-        shared = resolve_shared_ledger(shared_ledger)
+        shared = resolve_shared_ledger(shared_ledger, skills_root=skills_root)
         if shared is not None:
             paths.extend(shared_ledger_paths(shared))
     return tuple(paths)
@@ -505,6 +506,7 @@ def _platform_usage_inputs(
     platform_log = resolve_event_log(explicit_event, skills_root=root)
     paths = _platform_event_paths(
         platform_log,
+        skills_root=root,
         shared_ledger=shared_ledger,
         local_only=local_only,
     )
@@ -822,7 +824,7 @@ def migrate_legacy_usage(
     log_path = resolve_event_log(explicit_event, skills_root=root)
     if log_path is None:
         raise UsageError("event ledger is disabled; cannot migrate legacy usage")
-    shared = resolve_shared_ledger(shared_ledger)
+    shared = resolve_shared_ledger(shared_ledger, skills_root=root)
     platform_paths: list[Path] = []
     if log_path.exists():
         platform_paths.append(log_path)

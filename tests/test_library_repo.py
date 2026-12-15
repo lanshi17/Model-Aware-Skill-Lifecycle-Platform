@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import subprocess
 from pathlib import Path
 
@@ -105,6 +106,57 @@ def test_install_bootstrap_commits_only_launcher_and_pushes(
     assert _git(remote, "log", "-1", "--format=%s") == (
         "chore(bootstrap): refresh launcher from platform template"
     )
+
+
+def test_install_bootstrap_installs_and_refreshes_post_merge_hook(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _isolated_git_env(monkeypatch)
+    repo = tmp_path / "skills"
+    _init_repo(repo)
+    install_library_bootstrap_in_repo(skills_root=repo)
+    hook = repo / ".git" / "hooks" / "post-merge"
+    assert hook.is_file()
+    assert hook.stat().st_mode & stat.S_IXUSR
+    text = hook.read_text(encoding="utf-8")
+    assert "# skill-lifecycle managed post-merge hook" in text
+    assert "--no-repo-sync --no-approve" in text
+
+    inode = hook.stat().st_ino
+    install_library_bootstrap_in_repo(skills_root=repo)
+    assert hook.stat().st_ino == inode
+
+    hook.write_text("stale managed hook\n# skill-lifecycle managed post-merge hook\n")
+    install_library_bootstrap_in_repo(skills_root=repo)
+    assert hook.read_text(encoding="utf-8") == text
+
+    bootstrap = repo / "bootstrap.sh"
+    bootstrap.write_text(
+        '#!/bin/sh\nprintf "%s" "$*" > "$PWD/calls.txt"\n',
+        encoding="utf-8",
+    )
+    bootstrap.chmod(0o755)
+    subprocess.run(["sh", str(hook)], cwd=repo, check=True)
+    assert (repo / "calls.txt").read_text(encoding="utf-8") == (
+        "--no-repo-sync --no-approve"
+    )
+
+
+def test_install_bootstrap_preserves_custom_post_merge_hook(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _isolated_git_env(monkeypatch)
+    repo = tmp_path / "skills"
+    _init_repo(repo)
+    hook = repo / ".git" / "hooks" / "post-merge"
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    hook.write_text("#!/bin/sh\necho custom\n", encoding="utf-8")
+
+    install_library_bootstrap_in_repo(skills_root=repo)
+
+    assert hook.read_text(encoding="utf-8") == "#!/bin/sh\necho custom\n"
 
 
 def test_install_bootstrap_pulls_when_clean(

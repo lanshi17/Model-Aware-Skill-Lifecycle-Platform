@@ -20,6 +20,7 @@ from skill_lifecycle.events import (
     install_hook,
     parse_since,
     resolve_event_log,
+    resolve_shared_ledger,
     summarize_events,
 )
 
@@ -44,6 +45,20 @@ def test_parse_since_supports_durations_and_iso_timestamps() -> None:
     )
     with pytest.raises(EventLedgerError, match="invalid --since"):
         parse_since("not-a-time")
+
+
+def test_resolve_shared_ledger_auto_detects_skills_root_library_dir(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("SKILL_LIFECYCLE_SHARED_LEDGER", raising=False)
+    root = tmp_path / "skills"
+    assert resolve_shared_ledger(skills_root=root) is None
+    shared = root / ".skill-lifecycle-shared"
+    shared.mkdir(parents=True)
+    assert resolve_shared_ledger(skills_root=root) == shared
+    monkeypatch.setenv("SKILL_LIFECYCLE_SHARED_LEDGER", "off")
+    assert resolve_shared_ledger(skills_root=root) is None
 
 
 def test_resolve_event_log_precedence_and_disabled_values(

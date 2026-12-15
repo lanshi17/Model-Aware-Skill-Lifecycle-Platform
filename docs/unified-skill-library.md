@@ -20,7 +20,9 @@
 `SKILL_LIFECYCLE_EVENTS=off` 可关闭本地事件写入；`SKILL_LIFECYCLE_DEVICE` 可显式设置设备
 标识（默认主机名）。多设备共享账本通过 `SKILL_LIFECYCLE_SHARED_LEDGER` 指向一个各设备
 都可读写的同步目录（NFS、Syncthing、网盘同步目录等）；每个设备只追加自己的
-`<device>.jsonl` 分片，不写其他设备的分片。
+`<device>.jsonl` 分片，不写其他设备的分片。未设置环境变量时，若技能库根目录下存在
+`.skill-lifecycle-shared/` 目录，hook 与 CLI 会自动将其作为共享账本，无需在每台机器
+单独配置环境变量。
 
 中心技能库目录结构：
 
@@ -211,6 +213,13 @@ skill-lifecycle usage report --local-only --json  # 只看本机数据
 - 共享分片按设备追加，不覆盖其他设备文件；请为每台设备设置唯一的
   `SKILL_LIFECYCLE_DEVICE`，避免主机名相同导致同一分片并发写。
 - `usage report --local-only` 不读取共享分片；默认配置下未设置共享目录时行为与之前一致。
+- `<skills-root>/.skill-lifecycle-shared/` 可随技能库 Git 仓库分发：其他机器拉取后目录
+  存在即自动启用共享账本；把本机分片随技能库提交并推送即可共享本机新事件。
+- `library install-bootstrap --sync-repo` 会在技能库仓库安装受管的
+  `.git/hooks/post-merge`：后续 `git pull` 静默执行 `bootstrap.sh --no-repo-sync
+  --no-approve`，刷新平台、CLI、hook 与共享账本配置；技能库 `bootstrap.sh` 也会对已安装
+  的平台仓库执行 `git pull --ff-only`。已有机器首次启用需手动运行一次 `./bootstrap.sh`
+  来安装该 post-merge hook（Git 不会通过拉取分发本地 hook）。
 
 事件种类包括 `skill.read`、`skill.search`、`skill.added`、`skill.changed`、
 `skill.removed`、`skill.invalid`、`skill.imported`、`candidate.promoted`、

@@ -9,6 +9,10 @@ LIBRARY_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 PLATFORM_DIR="${SKILL_LIFECYCLE_PLATFORM_DIR:-$HOME/.local/share/skill-lifecycle-platform}"
 PLATFORM_URL="${SKILL_LIFECYCLE_PLATFORM_URL:-https://github.com/lanshi17/Model-Aware-Skill-Lifecycle-Platform.git}"
 
+if [[ -d "$PLATFORM_DIR/.git" ]]; then
+  git -C "$PLATFORM_DIR" pull --ff-only >/dev/null 2>&1 || true
+fi
+
 if [[ ! -f "$PLATFORM_DIR/scripts/bootstrap.sh" ]]; then
   if [[ -d "$PLATFORM_DIR/.git" ]]; then
     git -C "$PLATFORM_DIR" pull --ff-only

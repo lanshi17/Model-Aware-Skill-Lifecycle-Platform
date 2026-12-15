@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import stat
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,6 +17,18 @@ from skill_lifecycle.library_bootstrap import (
 
 class LibraryRepoError(LifecycleError):
     """The skill library repository could not be inspected or updated."""
+
+
+_POST_MERGE_MARKER = "# skill-lifecycle managed post-merge hook"
+_POST_MERGE_HOOK = (
+    "#!/bin/sh\n"
+    f"{_POST_MERGE_MARKER}\n"
+    'root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"\n'
+    'if [ -x "$root/bootstrap.sh" ]; then\n'
+    '  "$root/bootstrap.sh" --no-repo-sync --no-approve '
+    ">/dev/null 2>&1 || true\n"
+    "fi\n"
+)
 
 
 @dataclass(frozen=True)
@@ -78,6 +91,36 @@ def _branch_and_upstream(repo: Path) -> tuple[str | None, str | None]:
 def _is_dirty(repo: Path) -> bool:
     result = _git(repo, "status", "--porcelain")
     return result.returncode == 0 and bool(result.stdout.strip())
+
+
+def _post_merge_hook_path(repo: Path) -> Path | None:
+    result = _git(repo, "rev-parse", "--git-path", "hooks/post-merge")
+    raw = result.stdout.strip()
+    if result.returncode != 0 or not raw:
+        return None
+    path = Path(raw)
+    return path if path.is_absolute() else repo / path
+
+
+def _install_post_merge_hook(repo: Path) -> None:
+    target = _post_merge_hook_path(repo)
+    if target is None:
+        return
+    try:
+        if target.exists():
+            existing = target.read_text(encoding="utf-8", errors="replace")
+            if _POST_MERGE_MARKER not in existing:
+                return
+            if (
+                existing == _POST_MERGE_HOOK
+                and target.stat().st_mode & stat.S_IXUSR
+            ):
+                return
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(_POST_MERGE_HOOK, encoding="utf-8")
+        target.chmod(0o755)
+    except OSError:
+        return
 
 
 def _pull(repo: Path) -> list[str]:
@@ -159,6 +202,7 @@ def install_library_bootstrap_in_repo(
             notes=("not a git repository; launcher installed only",),
         )
     branch, upstream = _branch_and_upstream(repo)
+    _install_post_merge_hook(repo)
     notes: list[str] = []
     if pull and branch is not None and upstream is not None:
         if _is_dirty(repo):

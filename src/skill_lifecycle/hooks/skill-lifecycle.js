@@ -1,7 +1,7 @@
 // skill-lifecycle: append one line per skill read to local and shared ledgers.
 // Installed at ~/.omp/agent/hooks/post/skill-lifecycle.js.
 // Records only local reads of skill://<name>; never blocks a tool call.
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -9,6 +9,19 @@ const OFF_VALUES = new Set(["0", "off", "false", "none"]);
 
 function isOff(value) {
 	return OFF_VALUES.has(String(value).trim().toLowerCase());
+}
+
+function skillsRoot() {
+	return process.env.SKILL_LIFECYCLE_SKILLS_ROOT || join(homedir(), ".agents", "skills");
+}
+
+function sharedLedgerDir() {
+	const shared = process.env.SKILL_LIFECYCLE_SHARED_LEDGER;
+	if (shared !== undefined && shared !== "") {
+		return isOff(shared) ? null : shared;
+	}
+	const candidate = join(skillsRoot(), ".skill-lifecycle-shared");
+	return existsSync(candidate) ? candidate : null;
 }
 
 function ledgerPaths() {
@@ -19,8 +32,8 @@ function ledgerPaths() {
 	} else {
 		paths.push(join(homedir(), ".agents", "skills", ".skill-lifecycle.jsonl"));
 	}
-	const shared = process.env.SKILL_LIFECYCLE_SHARED_LEDGER;
-	if (shared && !isOff(shared)) {
+	const shared = sharedLedgerDir();
+	if (shared) {
 		paths.push(join(shared, `${deviceId()}.jsonl`));
 	}
 	return [...new Set(paths)];
