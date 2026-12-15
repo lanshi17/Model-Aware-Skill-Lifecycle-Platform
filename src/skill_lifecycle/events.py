@@ -77,6 +77,43 @@ def device_id() -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "-", raw).strip("-")[:48] or "unknown"
 
 
+def resolve_shared_ledger(
+    shared_ledger: Path | str | None = None,
+) -> Path | None:
+    """Resolve the shared ledger directory; explicit arg wins over env."""
+    if shared_ledger is not None:
+        return Path(shared_ledger).expanduser()
+    override = os.environ.get("SKILL_LIFECYCLE_SHARED_LEDGER")
+    if not override:
+        return None
+    if override.strip().lower() in _OFF_VALUES:
+        return None
+    return Path(override).expanduser()
+
+
+def shared_ledger_shard(
+    shared_ledger: Path | str,
+    *,
+    device: str | None = None,
+) -> Path:
+    """Return the append target for one device under the shared ledger."""
+    name = device if device is not None else device_id()
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-")[:48] or "unknown"
+    return Path(shared_ledger).expanduser() / f"{safe}.jsonl"
+
+
+def shared_ledger_paths(shared_ledger: Path | str) -> tuple[Path, ...]:
+    """Return existing per-device JSONL shards in a shared ledger directory."""
+    directory = Path(shared_ledger).expanduser()
+    if not directory.exists():
+        return ()
+    if not directory.is_dir():
+        raise EventLedgerError(f"shared ledger {directory} is not a directory")
+    return tuple(
+        sorted(path for path in directory.glob("*.jsonl") if path.is_file())
+    )
+
+
 def _duration_delta(match: re.Match[str]) -> timedelta:
     amount = int(match.group(1))
     unit = match.group(2)
@@ -237,6 +274,47 @@ class EventLedger:
         return tuple(events)
 
 
+def read_ledger_events(
+    event_log: Path | str | None,
+    shared_ledger: Path | str | None = None,
+    *,
+    skill: str | None = None,
+    event: EventKind | None = None,
+    since: datetime | None = None,
+) -> tuple[LifecycleEvent, ...]:
+    """Read local and shared ledgers, deduplicating repeated events."""
+    local_events: tuple[LifecycleEvent, ...] = ()
+    if event_log is not None:
+        local_events = EventLedger(event_log).read(
+            skill=skill, event=event, since=since
+        )
+    directory = resolve_shared_ledger(shared_ledger)
+    if directory is None:
+        return local_events
+    shared_events: list[LifecycleEvent] = []
+    for path in shared_ledger_paths(directory):
+        shared_events.extend(
+            EventLedger(path).read(skill=skill, event=event, since=since)
+        )
+    if not shared_events:
+        return local_events
+    merged = dedupe_events([*local_events, *shared_events])
+    return tuple(sorted(merged, key=lambda item: item.ts))
+
+
+def append_shared_event(
+    event: LifecycleEvent,
+    shared_ledger: Path | str | None = None,
+) -> Path | None:
+    """Append one event to this device's shard when a shared ledger is set."""
+    directory = resolve_shared_ledger(shared_ledger)
+    if directory is None:
+        return None
+    shard = shared_ledger_shard(directory)
+    EventLedger(shard).append(event)
+    return shard
+
+
 def _read_ledger_text(path: Path) -> str | None:
     try:
         return path.read_text(encoding="utf-8", errors="replace")
@@ -390,6 +468,59 @@ def _event_counts_by_value(stats: _EventStats) -> dict[str, int]:
         kind.value: stats.counts[kind]
         for kind in sorted(stats.counts, key=lambda item: item.value)
     }
+
+
+class SharedLedgerShareResult(BaseModel):
+    """Outcome of publishing local lifecycle events to a shared shard."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    event_log: str
+    shared_ledger: str
+    shard: str
+    device: str
+    local_events: int
+    added_events: int
+    skipped_events: int
+
+
+def share_events_with_shared_ledger(
+    event_log: Path | str | None = None,
+    shared_ledger: Path | str | None = None,
+    *,
+    skills_root: Path | str | None = None,
+) -> SharedLedgerShareResult:
+    """Backfill this device's shard from the local ledger without duplicates."""
+    root = None if skills_root is None else Path(skills_root).expanduser()
+    explicit = None if event_log is None else Path(event_log).expanduser()
+    log_path = resolve_event_log(explicit, skills_root=root)
+    if log_path is None:
+        raise EventLedgerError("event ledger is disabled by SKILL_LIFECYCLE_EVENTS")
+    directory = resolve_shared_ledger(shared_ledger)
+    if directory is None:
+        raise EventLedgerError(
+            "shared ledger is not configured; set SKILL_LIFECYCLE_SHARED_LEDGER "
+            "or pass --shared-ledger"
+        )
+    local_events = dedupe_events(EventLedger(log_path).read())
+    shard = shared_ledger_shard(directory)
+    existing = EventLedger(shard).read() if shard.exists() else ()
+    existing_keys = {_dedupe_key(item) for item in existing}
+    missing = [
+        item for item in local_events if _dedupe_key(item) not in existing_keys
+    ]
+    ledger = EventLedger(shard)
+    for item in missing:
+        ledger.append(item)
+    return SharedLedgerShareResult(
+        event_log=str(log_path),
+        shared_ledger=str(directory),
+        shard=str(shard),
+        device=device_id(),
+        local_events=len(local_events),
+        added_events=len(missing),
+        skipped_events=len(local_events) - len(missing),
+    )
 
 
 def summarize_events(events: Iterable[LifecycleEvent]) -> EventSummary:

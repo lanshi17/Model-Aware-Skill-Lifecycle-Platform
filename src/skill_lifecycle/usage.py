@@ -8,7 +8,7 @@ import os
 import re
 from bisect import bisect_right
 from collections import Counter, defaultdict
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -21,10 +21,13 @@ from skill_lifecycle.events import (
     EventKind,
     EventLedger,
     LifecycleEvent,
+    append_shared_event,
     dedupe_events,
     default_skills_root,
     device_id,
     resolve_event_log,
+    resolve_shared_ledger,
+    shared_ledger_paths,
 )
 
 _FILE_MARK = re.compile(r"^\[Skill file: (.+?/skills/([^/]+)/)")
@@ -292,11 +295,15 @@ def _record_platform_event(
 
 
 def _read_platform_events(
-    path: Path,
+    paths: Iterable[Path],
     *,
     since: datetime | None,
 ) -> tuple[list[_ReadUse], list[_SearchUse]]:
-    events = dedupe_events(EventLedger(path).read(since=since))
+    events = dedupe_events(
+        event
+        for path in paths
+        for event in EventLedger(path).read(since=since)
+    )
     reads: list[_ReadUse] = []
     searches: list[_SearchUse] = []
     for event in events:
@@ -470,20 +477,43 @@ class _ReadSignals:
     devices: Mapping[str, set[str]]
 
 
+def _platform_event_paths(
+    platform_log: Path | None,
+    *,
+    shared_ledger: Path | str | None,
+    local_only: bool,
+) -> tuple[Path, ...]:
+    paths: list[Path] = []
+    if platform_log is not None and platform_log.exists():
+        paths.append(platform_log)
+    if not local_only:
+        shared = resolve_shared_ledger(shared_ledger)
+        if shared is not None:
+            paths.extend(shared_ledger_paths(shared))
+    return tuple(paths)
+
+
 def _platform_usage_inputs(
     root: Path,
     *,
     event_log: Path | str | None,
+    shared_ledger: Path | str | None,
     since: datetime | None,
+    local_only: bool,
 ) -> tuple[list[_ReadUse], list[_SearchUse], set[str]]:
     explicit_event = None if event_log is None else Path(event_log).expanduser()
     platform_log = resolve_event_log(explicit_event, skills_root=root)
-    if platform_log is None or not platform_log.exists():
+    paths = _platform_event_paths(
+        platform_log,
+        shared_ledger=shared_ledger,
+        local_only=local_only,
+    )
+    if not paths:
         return [], [], set()
     platform_reads, platform_searches = _read_platform_events(
-        platform_log, since=since
+        paths, since=since
     )
-    return platform_reads, platform_searches, {str(platform_log)}
+    return platform_reads, platform_searches, {str(path) for path in paths}
 
 
 def _legacy_usage_inputs(
@@ -570,6 +600,7 @@ def _collect_usage_inputs(
     root: Path,
     *,
     event_log: Path | str | None,
+    shared_ledger: Path | str | None,
     since: datetime | None,
     local_only: bool,
     backfill: bool,
@@ -577,7 +608,11 @@ def _collect_usage_inputs(
     local_device: str,
 ) -> tuple[list[_ReadUse], list[_SearchUse], set[str]]:
     reads, searches, sources = _platform_usage_inputs(
-        root, event_log=event_log, since=since
+        root,
+        event_log=event_log,
+        shared_ledger=shared_ledger,
+        since=since,
+        local_only=local_only,
     )
     legacy_reads, legacy_sources = _legacy_usage_inputs(
         root, since=since, local_device=local_device
@@ -778,6 +813,7 @@ def migrate_legacy_usage(
     *,
     skills_root: Path | str | None = None,
     event_log: Path | str | None = None,
+    shared_ledger: Path | str | None = None,
     dry_run: bool = False,
 ) -> UsageMigrationResult:
     """Import legacy skill-usage reads into the lifecycle event ledger."""
@@ -786,7 +822,13 @@ def migrate_legacy_usage(
     log_path = resolve_event_log(explicit_event, skills_root=root)
     if log_path is None:
         raise UsageError("event ledger is disabled; cannot migrate legacy usage")
-    platform_reads, _ = _read_platform_events(log_path, since=None)
+    shared = resolve_shared_ledger(shared_ledger)
+    platform_paths: list[Path] = []
+    if log_path.exists():
+        platform_paths.append(log_path)
+    if shared is not None:
+        platform_paths.extend(shared_ledger_paths(shared))
+    platform_reads, _ = _read_platform_events(platform_paths, since=None)
     existing_keys = {_migration_key(read) for read in platform_reads}
     legacy_reads, local_sources = _legacy_usage_inputs(
         root,
@@ -806,7 +848,7 @@ def migrate_legacy_usage(
     ledger = EventLedger(log_path)
     if not dry_run:
         for read in missing:
-            ledger.append_event(
+            event = ledger.append_event(
                 EventKind.SKILL_READ,
                 skill=read.skill,
                 source="legacy-import",
@@ -815,6 +857,8 @@ def migrate_legacy_usage(
                 device=read.device,
                 ts=read.ts,
             )
+            if shared is not None:
+                append_shared_event(event, shared)
     return UsageMigrationResult(
         skills_root=str(root),
         event_log=str(log_path),
@@ -830,6 +874,7 @@ def build_usage_report(
     *,
     skills_root: Path | str | None = None,
     event_log: Path | str | None = None,
+    shared_ledger: Path | str | None = None,
     since: datetime | None = None,
     local_only: bool = False,
     backfill: bool = False,
@@ -844,6 +889,7 @@ def build_usage_report(
     reads, searches, sources = _collect_usage_inputs(
         root,
         event_log=event_log,
+        shared_ledger=shared_ledger,
         since=since,
         local_only=local_only,
         backfill=backfill,

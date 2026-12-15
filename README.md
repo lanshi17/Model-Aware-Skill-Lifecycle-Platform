@@ -37,7 +37,7 @@
 | 发布与回滚 | 候选必须经独立审批才发布；回滚保留历史与审计记录；退役不删除内容 | `approve` / `rollback` / `retire` / `diff` |
 | 多 Agent 分发 | 只向 Claude Code、Codex、OpenCode 链接 active 且已 release 的技能，自动清理悬空链接 | `agents status` / `agents sync` |
 | 自动发现与审计 | 发现中心库、Agent 根中的 managed / linked / unmanaged / broken / duplicate 技能；检查内容漂移、链接、hook、账本与遗留工件 | `discover` / `audit --strict` |
-| 检索与用量 | BM25 检索可融合 usage signals；事件账本记录 `read` / `search` / 生命周期变化；支持旧 usage 迁移 | `search` / `usage report` / `usage migrate` |
+| 检索与用量 | BM25 检索可融合 usage signals；事件账本记录 `read` / `search` / 生命周期变化；多设备可通过共享目录按设备分片合并事件；支持旧 usage 迁移 | `search` / `usage report` / `usage migrate` / `events share` |
 | 统计可视化 | 自包含 HTML 仪表盘或独立 SVG 复杂组图，汇总用量、活跃度、Agent 分布、管理状态与审计结果 | `visualize` |
 | 资产与工作流 | Skill / Workflow / Model 注册表、Git 内容仓库与版本 tag、Core+Adapter 解析、merge/split 计划与依赖校验 | `workflow` / `model` / `merge` / `split` |
 | 执行与进化 | 外部 harness 回放、六配置模型升级比较、优化器 subprocess 协议、trace payload 持久化；优化结果只写 pending candidate | `evaluate` / `optimize` |
@@ -145,7 +145,7 @@ uv run skill-lifecycle visualize --output .skill-lifecycle/dashboard.html
 - **不重复造运行时**：不内置模型 harness 或厂商优化器，只提供可注入的 subprocess JSON 协议。
 - **只追加审计，不删除历史**：回滚、退役、合并都保留内容、tag 与 provenance。
 - **不拼接 Markdown**：合并/拆分要求作者提供并通过校验的新 bundle，任务集覆盖必须可验证。
-- **本地优先**：默认数据在 `~/.agents/skills/` 与 `.skill-lifecycle/`，事件 hook 只记录 `read skill://<name>`，不阻塞调用。
+- **本地优先**：默认数据在 `~/.agents/skills/` 与 `.skill-lifecycle/`，事件 hook 只记录 `read skill://<name>`，不阻塞调用；多设备共享账本通过 `SKILL_LIFECYCLE_SHARED_LEDGER` 指向同步目录并按设备分片追加。
 - **用量是评审信号，不是自动发布条件**：调用次数、搜索偏向与 usage score 进入检索和优化反馈，最终仍由回放与审批把关。
 
 ## 项目结构

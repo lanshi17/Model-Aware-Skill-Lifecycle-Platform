@@ -9,7 +9,7 @@ import sqlite3
 import sys
 import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -51,11 +51,16 @@ from skill_lifecycle.events import (
     EventSummary,
     LifecycleEvent,
     SkillEventSummary,
+    append_shared_event,
+    create_event,
     default_skills_root,
     ensure_hook,
     install_hook,
     parse_since,
+    read_ledger_events,
     resolve_event_log,
+    resolve_shared_ledger,
+    share_events_with_shared_ledger,
     summarize_events,
 )
 from skill_lifecycle.execution.harness import SubprocessHarness
@@ -192,21 +197,27 @@ def _emit_event(
     source: str = "cli",
     skills_root: Path | None = None,
     event_log: Path | None = None,
+    shared_ledger: Path | None = None,
 ) -> None:
     if event_log is not None:
         path: Path | None = event_log.expanduser()
     else:
         path = resolve_event_log(skills_root=skills_root)
-    if path is None:
+    shared = resolve_shared_ledger(shared_ledger)
+    if path is None and shared is None:
         return
     try:
-        EventLedger(path).append_event(
+        created = create_event(
             event,
             skill=skill,
             source=source,
             detail=detail,
             data=data,
         )
+        if path is not None:
+            EventLedger(path).append(created)
+        if shared is not None:
+            append_shared_event(created, shared)
     except LifecycleError:
         return
 
@@ -301,7 +312,7 @@ def _sync_with_backend(
 ) -> SyncResult:
     content_store, registry = _sync_backend(args)
     try:
-        return sync_installed(
+        result = sync_installed(
             root,
             ledger,
             dry_run=args.dry_run,
@@ -314,6 +325,13 @@ def _sync_with_backend(
     finally:
         if registry is not None:
             registry.close()
+    if not args.dry_run:
+        shared = resolve_shared_ledger(args.shared_ledger)
+        if shared is not None:
+            for event in result.events:
+                with suppress(LifecycleError):
+                    append_shared_event(event, shared)
+    return result
 
 
 def _sync_exit_code(result: SyncResult) -> int:
@@ -351,11 +369,15 @@ def _print_events_list_json(
     ledger: EventLedger,
     events: tuple[LifecycleEvent, ...],
     samples: tuple[LifecycleEvent, ...],
+    shared_ledger: Path | None = None,
 ) -> None:
     print(
         json.dumps(
             {
                 "ledger": str(ledger.path),
+                "shared_ledger": None
+                if shared_ledger is None
+                else str(shared_ledger),
                 "matching_events": len(events),
                 "returned": len(samples),
                 "filters": {
@@ -397,24 +419,34 @@ def _events_list(args: argparse.Namespace) -> int:
         raise EventLedgerError("--limit must be non-negative")
     since = parse_since(args.since)
     event_filter = EventKind(args.event) if args.event else None
-    events = ledger.read(
-        skill=args.skill, event=event_filter, since=since
+    shared = resolve_shared_ledger(args.shared_ledger)
+    events = read_ledger_events(
+        ledger.path,
+        shared,
+        skill=args.skill,
+        event=event_filter,
+        since=since,
     )
     samples = _event_samples(events, args.limit)
     if args.json:
-        _print_events_list_json(args, ledger, events, samples)
+        _print_events_list_json(args, ledger, events, samples, shared)
         return 0
     _print_events_list_text(ledger, events, samples)
     return 0
 
 
 def _print_events_summary_json(
-    ledger: EventLedger, summary: EventSummary
+    ledger: EventLedger,
+    summary: EventSummary,
+    shared_ledger: Path | None = None,
 ) -> None:
     print(
         json.dumps(
             {
                 "ledger": str(ledger.path),
+                "shared_ledger": None
+                if shared_ledger is None
+                else str(shared_ledger),
                 "summary": summary.model_dump(mode="json"),
             },
             indent=2,
@@ -466,9 +498,12 @@ def _events_summary(args: argparse.Namespace) -> int:
     ensure_hook()
     ledger = _events_ledger(args)
     since = parse_since(args.since)
-    summary = summarize_events(ledger.read(since=since))
+    shared = resolve_shared_ledger(args.shared_ledger)
+    summary = summarize_events(
+        read_ledger_events(ledger.path, shared, since=since)
+    )
     if args.json:
-        _print_events_summary_json(ledger, summary)
+        _print_events_summary_json(ledger, summary, shared)
         return 0
     _print_events_summary_text(ledger, summary)
     return 0
@@ -480,6 +515,30 @@ def _events_install_hook(args: argparse.Namespace) -> int:
         print(json.dumps({"hook": str(destination)}, indent=2, sort_keys=True))
     else:
         print(f"hook installed: {destination}")
+    return 0
+
+
+def _events_share(args: argparse.Namespace) -> int:
+    root = _resolved_skills_root(args)
+    result = share_events_with_shared_ledger(
+        args.event_log,
+        args.shared_ledger,
+        skills_root=root,
+    )
+    if args.json:
+        print(
+            json.dumps(
+                result.model_dump(mode="json"),
+                indent=2,
+                sort_keys=True,
+            )
+        )
+        return 0
+    print(
+        f"shared={result.shared_ledger} shard={result.shard} "
+        f"local_events={result.local_events} added={result.added_events} "
+        f"skipped={result.skipped_events}"
+    )
     return 0
 
 
@@ -529,12 +588,14 @@ def _search_usage_map(
     root: Path,
     event_log: Path | None,
     usage_weight: float,
+    shared_ledger: Path | None = None,
 ) -> dict[str, SkillUsageStats] | None:
     if usage_weight <= 0:
         return None
     usage_report = build_usage_report(
         skills_root=root,
         event_log=event_log,
+        shared_ledger=shared_ledger,
     )
     return {item.skill: item for item in usage_report.skills}
 
@@ -629,6 +690,7 @@ def _emit_search_event(
             hits=hits,
         ),
         skills_root=root,
+        shared_ledger=args.shared_ledger,
     )
 
 
@@ -660,7 +722,9 @@ def _search(args: argparse.Namespace) -> int:
     root, query = _search_query(args)
     mode = _search_visibility(args)
     usage_weight = _search_usage_weight(args)
-    usage_map = _search_usage_map(root, args.event_log, usage_weight)
+    usage_map = _search_usage_map(
+        root, args.event_log, usage_weight, args.shared_ledger
+    )
     hits = search_skills(
         root,
         query,
@@ -929,6 +993,7 @@ def _visualize(args: argparse.Namespace) -> int:
         database=args.database,
         repo=args.repo,
         event_log=args.event_log,
+        shared_ledger=args.shared_ledger,
         output_format=args.format,
     )
     _print_visualization(result, as_json=args.json)
@@ -958,6 +1023,7 @@ def _retire(args: argparse.Namespace) -> int:
         },
         skills_root=_resolved_skills_root(args),
         event_log=args.event_log,
+        shared_ledger=args.shared_ledger,
     )
     print(f"retired: {record.name}")
     return 0
@@ -968,6 +1034,7 @@ def _usage_migrate(args: argparse.Namespace) -> int:
     result = migrate_legacy_usage(
         skills_root=root,
         event_log=args.event_log,
+        shared_ledger=args.shared_ledger,
         dry_run=args.dry_run,
     )
     if args.json:
@@ -998,6 +1065,7 @@ def _usage_report(args: argparse.Namespace) -> int:
     report = build_usage_report(
         skills_root=root,
         event_log=args.event_log,
+        shared_ledger=args.shared_ledger,
         since=since,
         local_only=args.local_only,
         backfill=args.backfill,
@@ -1613,6 +1681,7 @@ def _optimize_usage_stats(args: argparse.Namespace) -> SkillUsageStats | None:
     usage_report = build_usage_report(
         skills_root=args.skills_root,
         event_log=args.event_log,
+        shared_ledger=args.shared_ledger,
     )
     return next(
         (item for item in usage_report.skills if item.skill == args.name),
@@ -1673,6 +1742,7 @@ def _emit_optimizer_proposed(
             "optimizer_id": proposal.optimizer_id,
             "status": result.status,
         },
+        shared_ledger=args.shared_ledger,
     )
 
 
@@ -2267,13 +2337,24 @@ def _run_report(args: argparse.Namespace) -> int:
     return _strict_quality_status(args, outcome)
 
 
-def _add_events_ledger_arguments(parser: argparse.ArgumentParser) -> None:
+def _add_events_ledger_arguments(
+    parser: argparse.ArgumentParser, *, shared: bool = True
+) -> None:
     parser.add_argument(
         "--skills-root",
         type=Path,
         help="default: $SKILL_LIFECYCLE_SKILLS_ROOT or ~/.agents/skills",
     )
     parser.add_argument("--event-log", type=Path)
+    if shared:
+        parser.add_argument(
+            "--shared-ledger",
+            type=Path,
+            help=(
+                "shared ledger directory of per-device JSONL shards "
+                "(default: $SKILL_LIFECYCLE_SHARED_LEDGER)"
+            ),
+        )
 
 
 def _add_repo_argument(parser: argparse.ArgumentParser) -> None:
@@ -2607,7 +2688,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="audit skill files, releases, agent links, hook, and event ledger",
     )
     _add_repo_database_arguments(audit_parser)
-    _add_events_ledger_arguments(audit_parser)
+    _add_events_ledger_arguments(audit_parser, shared=False)
     audit_parser.add_argument("--json", action="store_true")
     audit_parser.add_argument(
         "--strict",
@@ -2672,6 +2753,15 @@ def build_parser() -> argparse.ArgumentParser:
     events_install.add_argument("--json", action="store_true")
     events_install.set_defaults(handler=_events_install_hook)
 
+    events_share = events_sub.add_parser(
+        "share",
+        aliases=["publish"],
+        help="publish local lifecycle events to this device's shared ledger shard",
+    )
+    _add_events_ledger_arguments(events_share)
+    events_share.add_argument("--json", action="store_true")
+    events_share.set_defaults(handler=_events_share)
+
     library_parser = subparsers.add_parser(
         "library",
         help="manage the self-bootstrapping launcher committed in the skills library",
@@ -2718,6 +2808,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="default: $SKILL_LIFECYCLE_SKILLS_ROOT or ~/.agents/skills",
     )
     search_parser.add_argument("--event-log", type=Path)
+    search_parser.add_argument(
+        "--shared-ledger",
+        type=Path,
+        help=(
+            "shared ledger directory of per-device JSONL shards "
+            "(default: $SKILL_LIFECYCLE_SHARED_LEDGER)"
+        ),
+    )
     search_parser.add_argument(
         "--usage-aware",
         action="store_true",
@@ -2786,6 +2884,14 @@ def build_parser() -> argparse.ArgumentParser:
     optimize.add_argument("--output", type=Path)
     optimize.add_argument("--skills-root", type=Path)
     optimize.add_argument("--event-log", type=Path)
+    optimize.add_argument(
+        "--shared-ledger",
+        type=Path,
+        help=(
+            "shared ledger directory of per-device JSONL shards "
+            "(default: $SKILL_LIFECYCLE_SHARED_LEDGER)"
+        ),
+    )
     optimize.add_argument(
         "--no-usage",
         action="store_true",

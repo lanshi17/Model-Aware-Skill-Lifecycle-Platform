@@ -1,13 +1,29 @@
-// skill-lifecycle: append one line per skill read to a local JSONL ledger.
+// skill-lifecycle: append one line per skill read to local and shared ledgers.
 // Installed at ~/.omp/agent/hooks/post/skill-lifecycle.js.
 // Records only local reads of skill://<name>; never blocks a tool call.
 import { appendFileSync, mkdirSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { dirname, join } from "node:path";
 
-function ledgerPath() {
-	if (process.env.SKILL_LIFECYCLE_EVENTS) return process.env.SKILL_LIFECYCLE_EVENTS;
-	return join(homedir(), ".agents", "skills", ".skill-lifecycle.jsonl");
+const OFF_VALUES = new Set(["0", "off", "false", "none"]);
+
+function isOff(value) {
+	return OFF_VALUES.has(String(value).trim().toLowerCase());
+}
+
+function ledgerPaths() {
+	const paths = [];
+	const override = process.env.SKILL_LIFECYCLE_EVENTS;
+	if (override) {
+		if (!isOff(override)) paths.push(override);
+	} else {
+		paths.push(join(homedir(), ".agents", "skills", ".skill-lifecycle.jsonl"));
+	}
+	const shared = process.env.SKILL_LIFECYCLE_SHARED_LEDGER;
+	if (shared && !isOff(shared)) {
+		paths.push(join(shared, `${deviceId()}.jsonl`));
+	}
+	return [...new Set(paths)];
 }
 
 function deviceId() {
@@ -26,9 +42,14 @@ function record(skill, detail) {
 		detail,
 		data: {},
 	});
-	const file = ledgerPath();
-	mkdirSync(dirname(file), { recursive: true });
-	appendFileSync(file, line + "\n");
+	for (const file of ledgerPaths()) {
+		try {
+			mkdirSync(dirname(file), { recursive: true });
+			appendFileSync(file, line + "\n");
+		} catch {
+			// telemetry must never break a tool call
+		}
+	}
 }
 
 export default function hook(pi) {

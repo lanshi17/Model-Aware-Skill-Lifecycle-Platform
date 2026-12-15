@@ -13,11 +13,14 @@
 | 元数据注册表 | `.skill-lifecycle/registry.db`，或 `--database` |
 | Git 内容仓库 | `.skill-lifecycle/repo`，或 `--repo` |
 | 生命周期事件账本 | `<skills-root>/.skill-lifecycle.jsonl`，或 `SKILL_LIFECYCLE_EVENTS` / `--event-log` |
+| 共享账本目录 | `SKILL_LIFECYCLE_SHARED_LEDGER` / `--shared-ledger`，按设备分片 `<device>.jsonl` |
 | 读取 hook | `~/.omp/agent/hooks/post/skill-lifecycle.js`，或 `SKILL_LIFECYCLE_HOOK_DST` |
 | 看板输出 | `.skill-lifecycle/dashboard.html`，或 `--output` |
 
-`SKILL_LIFECYCLE_EVENTS=off` 可关闭事件写入；`SKILL_LIFECYCLE_DEVICE` 可显式设置设备
-标识（默认主机名）。
+`SKILL_LIFECYCLE_EVENTS=off` 可关闭本地事件写入；`SKILL_LIFECYCLE_DEVICE` 可显式设置设备
+标识（默认主机名）。多设备共享账本通过 `SKILL_LIFECYCLE_SHARED_LEDGER` 指向一个各设备
+都可读写的同步目录（NFS、Syncthing、网盘同步目录等）；每个设备只追加自己的
+`<device>.jsonl` 分片，不写其他设备的分片。
 
 中心技能库目录结构：
 
@@ -187,7 +190,27 @@ skill-lifecycle usage migrate --json
 skill-lifecycle events summary --json
 skill-lifecycle events list --skill <name> --json
 skill-lifecycle events install-hook --json
+
+# 多设备共享账本
+export SKILL_LIFECYCLE_SHARED_LEDGER=/path/to/shared/skill-lifecycle
+skill-lifecycle events install-hook --json   # 刷新 hook，开始双写本地与共享分片
+skill-lifecycle events share --json          # 补发本地账本中尚未进入共享分片的事件
+skill-lifecycle events summary --json        # 自动读取本地账本 + 共享分片并去重
+skill-lifecycle usage report --json          # 合并所有设备的读取/搜索事件
+skill-lifecycle usage report --local-only --json  # 只看本机数据
 ```
+
+共享账本行为：
+
+- hook 每次记录 `skill.read` 时同时写本地账本和 `<shared>/<device>.jsonl`，共享目录不可写
+  不会阻塞工具调用；离线期间产生的事件可用 `events share` 补发。
+- `sync`、`search`、`retire`、`usage migrate` 等 CLI 事件在配置共享目录后也会镜像到当前
+  设备分片；`--shared-ledger DIR` 可临时覆盖读取/补发目录。
+- 读取命令合并本地账本与共享目录下所有 `*.jsonl` 分片，按
+  `(device, event, skill, ts, data)` 去重并按时间排序；坏行沿用宽松跳过策略。
+- 共享分片按设备追加，不覆盖其他设备文件；请为每台设备设置唯一的
+  `SKILL_LIFECYCLE_DEVICE`，避免主机名相同导致同一分片并发写。
+- `usage report --local-only` 不读取共享分片；默认配置下未设置共享目录时行为与之前一致。
 
 事件种类包括 `skill.read`、`skill.search`、`skill.added`、`skill.changed`、
 `skill.removed`、`skill.invalid`、`skill.imported`、`candidate.promoted`、
@@ -294,6 +317,7 @@ skill-lifecycle agents sync --dry-run --json
 | `agents sync` 报 `missing_sources` | 已发布技能的中心源目录不存在；恢复目录或回滚/退役该技能。 |
 | `audit --strict` 因 warning 失败 | 按 finding code 清理未托管、pending、旧 hook 或旧账本工件后再通过。 |
 | hook 未记录 `skill.read` | 运行 `events install-hook`；确认会话重新加载过 hook，或检查 `SKILL_LIFECYCLE_EVENTS` 是否设置为 off。 |
+| 多设备用量互相看不到 | 所有设备设置同一 `SKILL_LIFECYCLE_SHARED_LEDGER` 同步目录，运行 `events install-hook` 刷新 hook，并用 `events share --json` 补发历史事件；确认 `SKILL_LIFECYCLE_DEVICE` 各不相同。 |
 | 需要迁移旧 skill-usage 数据 | 先运行 `usage migrate --dry-run --json`，确认计数后运行 `usage migrate --json`。 |
 
 ## 7. 相关文档

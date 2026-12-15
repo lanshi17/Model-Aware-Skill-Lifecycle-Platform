@@ -11,7 +11,7 @@ from pathlib import Path
 from skill_lifecycle.agents import AgentRootReport, plan_agent_roots
 from skill_lifecycle.audit import AuditReport, build_audit_report
 from skill_lifecycle.discovery import DiscoveredSkill, DiscoveryReport, discover_skills
-from skill_lifecycle.events import EventKind, EventLedger, resolve_event_log
+from skill_lifecycle.events import EventKind, read_ledger_events, resolve_event_log
 from skill_lifecycle.usage import UsageReport, build_usage_report
 
 _PANEL_WIDTH = 572
@@ -62,12 +62,13 @@ def _read_activity(
     *,
     skills_root: Path,
     event_log: Path | None,
+    shared_ledger: Path | None = None,
     days: int = 14,
 ) -> tuple[ReadActivity, ...]:
     log_path = resolve_event_log(event_log, skills_root=skills_root)
-    if log_path is None or not log_path.exists():
-        return ()
-    events = EventLedger(log_path).read(event=EventKind.SKILL_READ)
+    events = read_ledger_events(
+        log_path, shared_ledger, event=EventKind.SKILL_READ
+    )
     if not events:
         return ()
     counts = Counter(event.ts.date() for event in events)
@@ -88,6 +89,7 @@ def build_dashboard_data(
     database: Path | str,
     repo: Path | str,
     event_log: Path | None = None,
+    shared_ledger: Path | None = None,
 ) -> DashboardData:
     """Collect usage, discovery, audit, and agent-link statistics."""
     root = Path(skills_root).expanduser().resolve()
@@ -95,6 +97,7 @@ def build_dashboard_data(
     usage = build_usage_report(
         skills_root=root,
         event_log=event_log,
+        shared_ledger=shared_ledger,
     )
     discovery = discover_skills(
         skills_root=root,
@@ -121,6 +124,7 @@ def build_dashboard_data(
         read_activity=_read_activity(
             skills_root=root,
             event_log=event_log,
+            shared_ledger=shared_ledger,
         ),
     )
 
@@ -790,6 +794,7 @@ def write_dashboard(
     database: Path | str,
     repo: Path | str,
     event_log: Path | None = None,
+    shared_ledger: Path | None = None,
     output_format: str = "html",
 ) -> VisualizationResult:
     """Build statistics and write a self-contained HTML or SVG dashboard."""
@@ -800,6 +805,7 @@ def write_dashboard(
         database=database,
         repo=repo,
         event_log=event_log,
+        shared_ledger=shared_ledger,
     )
     target = Path(output).expanduser()
     target.parent.mkdir(parents=True, exist_ok=True)
