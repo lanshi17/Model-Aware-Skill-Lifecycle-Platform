@@ -17,6 +17,11 @@ from typing import Any, cast
 
 from pydantic import ValidationError
 
+from skill_lifecycle.agents import (
+    AgentSyncReport,
+    plan_agent_roots,
+    sync_agent_roots,
+)
 from skill_lifecycle.analytics.errors import AnalyticsError
 from skill_lifecycle.analytics.ingest import ingest_directory
 from skill_lifecycle.analytics.models import IngestResult, QuarantineRow
@@ -105,6 +110,7 @@ from skill_lifecycle.usage import (
     UsageError,
     UsageReport,
     build_usage_report,
+    migrate_legacy_usage,
 )
 from skill_lifecycle.workflow_service import (
     WorkflowImportResult,
@@ -179,8 +185,12 @@ def _emit_event(
     data: Mapping[str, Any] | None = None,
     source: str = "cli",
     skills_root: Path | None = None,
+    event_log: Path | None = None,
 ) -> None:
-    path = resolve_event_log(skills_root=skills_root)
+    if event_log is not None:
+        path: Path | None = event_log.expanduser()
+    else:
+        path = resolve_event_log(skills_root=skills_root)
     if path is None:
         return
     try:
@@ -751,6 +761,114 @@ def _print_usage_report(report: UsageReport, args: argparse.Namespace) -> None:
         print("no usage events")
     if args.missing:
         _print_usage_missing(report)
+
+
+def _agent_report_text(report: AgentSyncReport) -> str:
+    lines = [
+        f"skills_root={report.skills_root} database={report.database} "
+        f"desired={len(report.desired)} "
+        f"missing_sources={len(report.missing_sources)} "
+        f"dry_run={report.dry_run}"
+    ]
+    for root in report.roots:
+        lines.append(
+            f"{root.name}\t{root.path}\texists={root.exists} "
+            f"linked={len(root.linked)} missing={len(root.missing)} "
+            f"stale={len(root.stale)} conflicts={len(root.conflicts)} "
+            f"unmanaged={len(root.unmanaged)} "
+            f"created={len(root.created)} replaced={len(root.replaced)} "
+            f"removed={len(root.removed)} errors={len(root.errors)}"
+        )
+        for error in root.errors:
+            lines.append(f"  error: {error}")
+    return "\n".join(lines)
+
+
+def _print_agent_report(report: AgentSyncReport, *, as_json: bool) -> None:
+    if as_json:
+        print(json.dumps(asdict(report), indent=2, sort_keys=True))
+        return
+    print(_agent_report_text(report))
+
+
+def _agents_status(args: argparse.Namespace) -> int:
+    root = _resolved_skills_root(args)
+    report = plan_agent_roots(
+        skills_root=root,
+        database=args.database,
+    )
+    _print_agent_report(report, as_json=args.json)
+    return 0
+
+
+def _agent_sync_failed(report: AgentSyncReport) -> bool:
+    if report.missing_sources:
+        return True
+    return any(root.errors or root.conflicts for root in report.roots)
+
+
+def _agents_sync(args: argparse.Namespace) -> int:
+    root = _resolved_skills_root(args)
+    report = sync_agent_roots(
+        skills_root=root,
+        database=args.database,
+        dry_run=args.dry_run,
+    )
+    _print_agent_report(report, as_json=args.json)
+    return 1 if _agent_sync_failed(report) else 0
+
+
+def _retire(args: argparse.Namespace) -> int:
+    with _open_service(args.repo, args.database) as service:
+        record = service.retire_skill(
+            args.name,
+            superseded_by=args.superseded_by,
+        )
+    current = (
+        record.release.current.version
+        if record.release.current is not None
+        else None
+    )
+    _emit_event(
+        EventKind.SKILL_RETIRED,
+        record.name,
+        detail=f"retire {record.name}",
+        data={
+            "reviewer": args.reviewer,
+            "reason": args.reason,
+            "superseded_by": args.superseded_by,
+            "version": current,
+        },
+        skills_root=_resolved_skills_root(args),
+        event_log=args.event_log,
+    )
+    print(f"retired: {record.name}")
+    return 0
+
+
+def _usage_migrate(args: argparse.Namespace) -> int:
+    root = _resolved_skills_root(args)
+    result = migrate_legacy_usage(
+        skills_root=root,
+        event_log=args.event_log,
+        dry_run=args.dry_run,
+    )
+    if args.json:
+        print(
+            json.dumps(
+                result.model_dump(mode="json"),
+                indent=2,
+                sort_keys=True,
+            )
+        )
+        return 0
+    print(
+        f"legacy_reads={result.legacy_reads} "
+        f"migrated={result.migrated_reads} "
+        f"skipped={result.skipped_reads} "
+        f"dry_run={result.dry_run} event_log={result.event_log}"
+    )
+    return 0
 
 
 def _usage_report(args: argparse.Namespace) -> int:
@@ -2143,6 +2261,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     list_parser.set_defaults(handler=_list)
 
+    retire_parser = subparsers.add_parser(
+        "retire",
+        help="retire a skill while preserving its release history",
+    )
+    retire_parser.add_argument("name")
+    retire_parser.add_argument("--reviewer", required=True)
+    retire_parser.add_argument("--reason")
+    retire_parser.add_argument("--superseded-by")
+    _add_repo_database_arguments(retire_parser)
+    _add_events_ledger_arguments(retire_parser)
+    retire_parser.set_defaults(handler=_retire)
+
     merge_parser = subparsers.add_parser(
         "merge", help="execute a deduplicate/consolidate/compose plan"
     )
@@ -2294,6 +2424,39 @@ def build_parser() -> argparse.ArgumentParser:
     sync_parser.add_argument("--quiet", action="store_true")
     sync_parser.set_defaults(handler=_sync)
 
+    agents_parser = subparsers.add_parser(
+        "agents",
+        help="manage skill links for Claude, Codex, and OpenCode roots",
+    )
+    agents_sub = agents_parser.add_subparsers(
+        dest="agents_command", required=True
+    )
+    agents_status = agents_sub.add_parser(
+        "status", help="inspect agent skill-root link state"
+    )
+    _add_database_argument(agents_status)
+    agents_status.add_argument(
+        "--skills-root",
+        type=Path,
+        help="default: $SKILL_LIFECYCLE_SKILLS_ROOT or ~/.agents/skills",
+    )
+    agents_status.add_argument("--json", action="store_true")
+    agents_status.set_defaults(handler=_agents_status)
+
+    agents_sync = agents_sub.add_parser(
+        "sync",
+        help="reconcile agent skill links with released registry skills",
+    )
+    _add_database_argument(agents_sync)
+    agents_sync.add_argument(
+        "--skills-root",
+        type=Path,
+        help="default: $SKILL_LIFECYCLE_SKILLS_ROOT or ~/.agents/skills",
+    )
+    agents_sync.add_argument("--dry-run", action="store_true")
+    agents_sync.add_argument("--json", action="store_true")
+    agents_sync.set_defaults(handler=_agents_sync)
+
     events_parser = subparsers.add_parser(
         "events", help="inspect lifecycle events or install the skill read hook"
     )
@@ -2380,6 +2543,15 @@ def build_parser() -> argparse.ArgumentParser:
     usage_report.add_argument("--search-window-seconds", type=int, default=600)
     usage_report.add_argument("--json", action="store_true")
     usage_report.set_defaults(handler=_usage_report)
+
+    usage_migrate = usage_sub.add_parser(
+        "migrate",
+        help="import legacy skill-usage reads into the lifecycle event ledger",
+    )
+    _add_events_ledger_arguments(usage_migrate)
+    usage_migrate.add_argument("--dry-run", action="store_true")
+    usage_migrate.add_argument("--json", action="store_true")
+    usage_migrate.set_defaults(handler=_usage_migrate)
 
     optimize = subparsers.add_parser(
         "optimize",

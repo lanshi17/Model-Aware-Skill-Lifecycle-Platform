@@ -41,6 +41,7 @@ class EventKind(StrEnum):
     CANDIDATE_PROMOTED = "candidate.promoted"
     CANDIDATE_REJECTED = "candidate.rejected"
     RELEASE_ROLLED_BACK = "release.rolled_back"
+    SKILL_RETIRED = "skill.retired"
     OPTIMIZER_PROPOSED = "optimizer.proposed"
     EVALUATION_COMPLETED = "evaluation.completed"
     MERGE_COMPLETED = "merge.completed"

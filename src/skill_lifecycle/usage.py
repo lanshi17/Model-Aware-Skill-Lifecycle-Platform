@@ -73,6 +73,20 @@ class UsageReport(BaseModel):
     missing_skills: tuple[str, ...] = ()
 
 
+class UsageMigrationResult(BaseModel):
+    """Outcome of folding legacy skill-usage sources into lifecycle events."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    skills_root: str
+    event_log: str
+    dry_run: bool
+    legacy_sources: tuple[str, ...] = ()
+    legacy_reads: int = 0
+    migrated_reads: int = 0
+    skipped_reads: int = 0
+
+
 @dataclass(frozen=True)
 class _ReadUse:
     skill: str
@@ -729,6 +743,87 @@ def _usage_search_bias(
 
 def _usage_devices(unique_reads: list[_ReadUse]) -> tuple[str, ...]:
     return tuple(sorted({read.device for read in unique_reads}))
+
+
+def _migration_key(read: _ReadUse) -> tuple[str, str, str]:
+    return (read.device, read.skill, read.ts.astimezone(UTC).isoformat())
+
+
+def _legacy_shard_usage_inputs(
+    root: Path,
+) -> tuple[list[_ReadUse], set[str]]:
+    reads: list[_ReadUse] = []
+    sources: set[str] = set()
+    directories = (
+        ("legacy-shards", root / "skill-usage" / "usage"),
+        ("legacy-remote-cache", root / ".skill-usage-remote" / "usage"),
+    )
+    for kind, directory in directories:
+        if not directory.is_dir():
+            continue
+        for path in sorted(directory.glob("*.jsonl")):
+            reads.extend(
+                _read_legacy_jsonl(
+                    path,
+                    source=f"{kind}:{directory.name}",
+                    default_device=path.stem,
+                    since=None,
+                )
+            )
+            sources.add(str(path))
+    return reads, sources
+
+
+def migrate_legacy_usage(
+    *,
+    skills_root: Path | str | None = None,
+    event_log: Path | str | None = None,
+    dry_run: bool = False,
+) -> UsageMigrationResult:
+    """Import legacy skill-usage reads into the lifecycle event ledger."""
+    root = _usage_root(skills_root)
+    explicit_event = None if event_log is None else Path(event_log).expanduser()
+    log_path = resolve_event_log(explicit_event, skills_root=root)
+    if log_path is None:
+        raise UsageError("event ledger is disabled; cannot migrate legacy usage")
+    platform_reads, _ = _read_platform_events(log_path, since=None)
+    existing_keys = {_migration_key(read) for read in platform_reads}
+    legacy_reads, local_sources = _legacy_usage_inputs(
+        root,
+        since=None,
+        local_device=device_id(),
+    )
+    shard_reads, shard_sources = _legacy_shard_usage_inputs(root)
+    combined = _dedupe_reads([*legacy_reads, *shard_reads])
+    missing = sorted(
+        (
+            read
+            for read in combined
+            if _migration_key(read) not in existing_keys
+        ),
+        key=lambda read: (read.ts, read.device, read.skill),
+    )
+    ledger = EventLedger(log_path)
+    if not dry_run:
+        for read in missing:
+            ledger.append_event(
+                EventKind.SKILL_READ,
+                skill=read.skill,
+                source="legacy-import",
+                detail=f"migrate legacy read {read.skill}",
+                data={"legacy_source": read.source},
+                device=read.device,
+                ts=read.ts,
+            )
+    return UsageMigrationResult(
+        skills_root=str(root),
+        event_log=str(log_path),
+        dry_run=dry_run,
+        legacy_sources=tuple(sorted(local_sources | shard_sources)),
+        legacy_reads=len(combined),
+        migrated_reads=len(missing),
+        skipped_reads=len(combined) - len(missing),
+    )
 
 
 def build_usage_report(

@@ -83,9 +83,7 @@ def _validate_retirement(
     retired_at: AwareDatetime | None,
     name: str,
 ) -> None:
-    if superseded_by is None:
-        raise ValueError("a retired skill must name the skill that supersedes it")
-    if superseded_by == name:
+    if superseded_by is not None and superseded_by == name:
         raise ValueError("a skill cannot supersede itself")
     if retired_at is None:
         raise ValueError("a retired skill must record when it was retired")

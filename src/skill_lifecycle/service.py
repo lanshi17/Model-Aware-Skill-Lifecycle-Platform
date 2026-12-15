@@ -260,6 +260,36 @@ class SkillService:
             raise SkillNotFoundError(f"skill {name!r} is not registered")
         return record
 
+    def retire_skill(
+        self,
+        name: SkillName,
+        *,
+        superseded_by: SkillName | None = None,
+    ) -> SkillRecord:
+        """Mark a skill retired while keeping its release history intact."""
+        record = self.get_skill(name)
+        if record.status is RecordStatus.RETIRED:
+            raise SkillServiceError(f"skill {name!r} is already retired")
+        if superseded_by is not None:
+            if superseded_by == name:
+                raise SkillServiceError("a skill cannot supersede itself")
+            target = self._registry.get_skill(superseded_by)
+            if target is None or target.status is RecordStatus.RETIRED:
+                raise SkillServiceError(
+                    f"superseding skill {superseded_by!r} must be an active skill"
+                )
+        now = self._clock()
+        updated = record.model_copy(
+            update={
+                "status": RecordStatus.RETIRED,
+                "superseded_by": superseded_by,
+                "retired_at": now,
+                "updated_at": now,
+            }
+        )
+        self._registry.save_skill(updated)
+        return updated
+
     def list_skills(
         self, *, include_retired: bool = False
     ) -> tuple[SkillRecord, ...]:
