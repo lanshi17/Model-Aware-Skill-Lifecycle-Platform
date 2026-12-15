@@ -620,6 +620,18 @@ def test_show_missing_diff_identical_and_split_errors(
     assert "--approve requires --reviewer" in capsys.readouterr().err
 
 
+def test_list_json_empty_registry_returns_empty_array(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database = tmp_path / "empty.db"
+    monkeypatch.setenv("SKILL_LIFECYCLE_EVENTS", "off")
+
+    assert main(["list", "--json", "--database", str(database)]) == 0
+    assert json.loads(capsys.readouterr().out) == []
+
+
 def test_analytics_cli_text_migration_quarantine_and_report_errors(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],

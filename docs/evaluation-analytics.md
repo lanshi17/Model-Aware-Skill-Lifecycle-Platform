@@ -561,8 +561,8 @@ old/new model rule. `--demo-anomalies` adds malformed/invalid/inconsistent,
 duplicate, conflict, incomplete, latency-order, missing-config, and
 tampered-summary examples.
 
-See `artifacts/demo/README.md` for the preserved database, report, command
-output, and observed counts from this checkout.
+See `docs/synthetic-demo.md` for the reproducible commands, report output,
+and observed counts from the demo run.
 
 ### Scale validation and measured timings
 
@@ -598,7 +598,7 @@ groups and **18** overall model-pair/config comparisons.
 The report stage includes 60 leave-one-task-set-out recomputations at 1,000
 sensitivity bootstrap replicates each; the full-sample analysis itself uses
 10,000 replicates. These numbers are an observed local result, not a benchmark
-guarantee for other disks or CPUs. `artifacts/scale/timing.json` preserves the
+guarantee for other disks or CPUs. `docs/scale-timing.json` preserves the
 exact stage timings and count deltas. The regression test
 `test_twenty_thousand_case_scale_ingests_within_limit_and_is_idempotent`
 builds the same 21,600/1,080-run dataset, enforces the 60-second first-ingest

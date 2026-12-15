@@ -1,4 +1,4 @@
-# Preserved synthetic demo
+# Synthetic evaluation demo
 
 Generated from the repository root with the fixed seed `20261214` and report
 bootstrap seed `42` / 10,000 replicates. **All outcomes are synthetic and are
@@ -97,7 +97,9 @@ Report:
 - The incomplete summary is listed explicitly; no missing configuration is
   fabricated as a zero-lift row.
 
-## Preserved files
+## Generated files
+
+The demo output is reproducible with the commands above and lives under the ignored `artifacts/demo/` directory when you run them. A run produces:
 
 - `analysis.db`: batches, source-file hashes, facts, summaries, and quarantine.
 - `input/`: generated JSONL and evaluate-shaped summary JSON.

@@ -33,7 +33,7 @@
 
 | 能力域 | 说明 | 常用命令 |
 | --- | --- | --- |
-| 统一技能库 | 扫描 `~/.agents/skills/`，把安装变化写入事件账本并暂存为 pending candidate | `sync --dry-run` / `sync --apply` |
+| 统一技能库 | 扫描 `~/.agents/skills/`，把安装变化写入事件账本并暂存为 pending candidate；`list --json` 提供脚本可读的完整记录 | `sync --dry-run` / `sync --apply` / `list --json` |
 | 发布与回滚 | 候选必须经独立审批才发布；回滚保留历史与审计记录；退役不删除内容 | `approve` / `rollback` / `retire` / `diff` |
 | 多 Agent 分发 | 只向 Claude Code、Codex、OpenCode 链接 active 且已 release 的技能，自动清理悬空链接 | `agents status` / `agents sync` |
 | 自动发现与审计 | 发现中心库、Agent 根中的 managed / linked / unmanaged / broken / duplicate 技能；检查内容漂移、链接、hook、账本与遗留工件 | `discover` / `audit --strict` |
@@ -128,7 +128,7 @@ uv run skill-lifecycle visualize --output .skill-lifecycle/dashboard.html
 | 历史读取 | **176** 次读取 · 29 个被读取技能 · 3 台设备 |
 | 自动发现 | **92** 个发现项，覆盖中心库与 Agent 根 |
 | 审计结果 | `warn`：0 errors / 3 warnings（未托管 `cpp-anything` 重复项） |
-| 自动化验证 | **416 passed** · branch coverage **95.49%** · ruff 通过 · mypy 通过 |
+| 自动化验证 | **417 passed** · branch coverage **95.49%** · ruff 通过 · mypy 通过 |
 
 ## 设计原则
 
@@ -168,7 +168,11 @@ CI 等价命令对应 `.github/workflows/ci.yml`：`uv sync --locked` → ruff �
 
 ## 文档与样例
 
+- 文档索引：[docs/README.md](docs/README.md)
+- 统一技能库运维指南：[docs/unified-skill-library.md](docs/unified-skill-library.md)
 - 评估分析细节：[docs/evaluation-analytics.md](docs/evaluation-analytics.md)
+- 合成评估演示：[docs/synthetic-demo.md](docs/synthetic-demo.md)
+- 规模验证计时记录：[docs/scale-timing.json](docs/scale-timing.json)
 - 仓库开发与契约说明：[AGENTS.md](AGENTS.md)
 - 真实样例 Skill：[skills/medical-literature](skills/medical-literature)、[skills/clinical-trial-extraction](skills/clinical-trial-extraction)
 - 样例 Workflow：[workflows/clinical-evidence-review/workflow.json](workflows/clinical-evidence-review/workflow.json)

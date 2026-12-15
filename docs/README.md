@@ -1,0 +1,7 @@
+# 文档索引
+
+- [统一技能库运维指南](unified-skill-library.md)：中心技能库、审批、多 Agent 分发、发现审计、用量与可视化。
+- [评估记录、Ingest 与升级分析](evaluation-analytics.md)：evaluate case records、SQLite fact/quarantine、lift、跨模型比较、bootstrap 与报告。
+- [合成评估演示](synthetic-demo.md)：固定 seed 的合成数据命令、异常样例与观测计数。
+- [规模验证计时记录](scale-timing.json)：21,600 case / 1,080 summary 的本地实测耗时。
+- [架构图](assets/architecture.svg)、[统计看板](assets/dashboard.svg)、[CLI 演示](assets/cli-demo.gif) / [MP4](assets/cli-demo.mp4)。

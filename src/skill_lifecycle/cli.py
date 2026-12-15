@@ -1137,13 +1137,25 @@ def _print_skill_record(record: SkillRecord) -> None:
     )
 
 
-def _list(args: argparse.Namespace) -> int:
-    records = _list_records(args)
+def _print_skill_list(records: tuple[SkillRecord, ...], *, as_json: bool) -> None:
+    if as_json:
+        print(
+            json.dumps(
+                [record.model_dump(mode="json") for record in records],
+                indent=2,
+                sort_keys=True,
+            )
+        )
+        return
     if not records:
         print("no skills registered")
-        return 0
+        return
     for record in records:
         _print_skill_record(record)
+
+
+def _list(args: argparse.Namespace) -> int:
+    _print_skill_list(_list_records(args), as_json=args.json)
     return 0
 
 
@@ -2348,6 +2360,9 @@ def build_parser() -> argparse.ArgumentParser:
     _add_database_argument(list_parser)
     list_parser.add_argument(
         "--all", action="store_true", help="include retired skills"
+    )
+    list_parser.add_argument(
+        "--json", action="store_true", help="print full records as a JSON array"
     )
     list_parser.set_defaults(handler=_list)
 

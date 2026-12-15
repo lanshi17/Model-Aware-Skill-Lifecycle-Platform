@@ -94,6 +94,12 @@ def test_import_approve_list_and_show(
     assert _NAME in listing
     assert "1.0.0" in listing
 
+    assert main(["list", "--json", "--database", str(database)]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert [record["name"] for record in payload] == [_NAME]
+    assert payload[0]["status"] == "active"
+    assert payload[0]["release"]["current"]["version"] == "1.0.0"
+
     assert main(["show", _NAME, "--database", str(database)]) == 0
     record = json.loads(capsys.readouterr().out)
     assert record["release"]["current"]["version"] == "1.0.0"

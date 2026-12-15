@@ -1,0 +1,280 @@
+# 统一技能库运维指南
+
+本文档说明如何把 `~/.agents/skills/` 作为所有 Agent 的单一技能来源，并通过
+`skill-lifecycle` 完成同步、审批、发布、分发、发现、审计、检索、用量统计和回滚。
+
+## 1. 运行态与路径
+
+平台默认使用本地优先目录，所有路径都可以通过参数或环境变量覆盖：
+
+| 内容 | 默认位置 / 环境变量 |
+| --- | --- |
+| 中心技能库 | `~/.agents/skills/`，或 `SKILL_LIFECYCLE_SKILLS_ROOT` / `--skills-root` |
+| 元数据注册表 | `.skill-lifecycle/registry.db`，或 `--database` |
+| Git 内容仓库 | `.skill-lifecycle/repo`，或 `--repo` |
+| 生命周期事件账本 | `<skills-root>/.skill-lifecycle.jsonl`，或 `SKILL_LIFECYCLE_EVENTS` / `--event-log` |
+| 读取 hook | `~/.omp/agent/hooks/post/skill-lifecycle.js`，或 `SKILL_LIFECYCLE_HOOK_DST` |
+| 看板输出 | `.skill-lifecycle/dashboard.html`，或 `--output` |
+
+`SKILL_LIFECYCLE_EVENTS=off` 可关闭事件写入；`SKILL_LIFECYCLE_DEVICE` 可显式设置设备
+标识（默认主机名）。
+
+中心技能库目录结构：
+
+```text
+~/.agents/skills/
+├── README.md
+├── .skill-lifecycle.jsonl       # 本地遥测账本，git ignored
+├── <skill-name>/
+│   ├── SKILL.md                 # 必需，Agent Skills 规范
+│   ├── adapters/<key>/SKILL.md  # 可选的模型适配器
+│   ├── references/ scripts/ assets/
+│   └── evaluations/<task-set>/
+└── .archive/                    # 可选的历史归档目录
+```
+
+## 2. 生命周期状态
+
+```text
+扫描/导入                 独立审批                    分发/观测
+sync --apply  ──> pending candidate ──> approve ──> released vX.Y.Z
+     │                                  │               │
+     └─ 事件账本                         └─ 拒绝记录      ├─ agents sync（符号链接）
+                                                         ├─ search / usage / audit / visualize
+                                                         ├─ rollback（保留历史）
+                                                         └─ retire（不删除历史）
+```
+
+关键约束：
+
+- **候选与发布分离**：`sync --apply`、`optimize` 和外部 harness 只产生 pending candidate；
+  只有 `approve`（或并入审批的策略）会推进 release。
+- **内容不可变**：Git 提交按 `<kind>/<name>/` 保存，版本 tag 为
+  `<kind>/<name>/v<version>`；rollback 只移动 release 指针。
+- **退役不删除内容**：`retire` 记录 `retired_at` 和可选 `superseded_by`，内容、tag 和
+  历史仍保留。
+- **Agent 根只管理符号链接**：`agents sync` 只创建、替换、清理指向中心库的链接；不覆盖
+  Agent 根里的真实目录。
+
+## 3. 日常操作手册
+
+### 3.1 首次接管或新增技能
+
+```bash
+# 预览扫描结果和事件
+skill-lifecycle sync --dry-run --json
+
+# 暂存变化：新技能、变更技能都会成为 pending candidate
+skill-lifecycle sync --apply --json
+
+# 查看注册表和完整记录
+skill-lifecycle list --json | jq '.[] | {name, status, release: .release.current.version}'
+skill-lifecycle show <skill-name> --database .skill-lifecycle/registry.db
+
+# 审批发布（reviewer 是审计字段，不会自动推断）
+skill-lifecycle approve <skill-name> 0.1.0 --reviewer <name> --reason "initial import"
+```
+
+`sync` 默认读取 `~/.agents/skills/`。对已有已发布版本再次批准同一个版本的候选会被拒绝；
+内容变更由 `sync --apply` 按版本递增规则生成新的 pending candidate。
+
+### 3.2 发布到 Claude / Codex / OpenCode
+
+```bash
+# 先看计划，不修改文件系统
+skill-lifecycle agents status --json
+skill-lifecycle agents sync --dry-run --json
+
+# 执行链接协调
+skill-lifecycle agents sync --json
+```
+
+只对满足以下条件的技能建立链接：
+
+1. registry 中存在；
+2. `status` 为 `active`；
+3. 存在 `release.current`；
+4. 中心库源目录 `skills/<name>/SKILL.md` 存在。
+
+Agent 根默认候选为：
+
+- Claude：`~/.claude/skills/`
+- Codex：`~/.codex/skills/`
+- OpenCode：`~/.config/opencode/skills/`
+
+只管理当前机器实际存在父目录的候选根；需要自定义时使用 JSON 覆盖：
+
+```bash
+export SKILL_LIFECYCLE_AGENT_ROOTS='{
+  "claude": "/path/to/claude/skills",
+  "codex": "/path/to/codex/skills"
+}'
+skill-lifecycle agents status --json
+```
+
+`agents sync` 遇到真实目录冲突、错误或缺失中心源时返回非零退出码；`errors`、
+`conflicts`、`missing_sources` 都保留在 JSON 报告中，不会被静默忽略。
+
+### 3.3 自动发现与审计
+
+```bash
+skill-lifecycle discover --json
+skill-lifecycle audit --json
+skill-lifecycle audit --strict --json
+```
+
+`discover` 只读扫描中心库和 Agent 根，识别：
+
+- `managed`：中心库技能；
+- `linked`：Agent 根中指向中心库的有效符号链接；
+- `unmanaged`：Agent 根中的真实技能目录；
+- `external`：指向中心库之外的符号链接；
+- `broken_link`：失效或指向非技能目录的链接；
+- `duplicate_names`：排除已链接项后，同名技能出现在多个来源目录。
+
+`audit` 在 `discover` 基础上进一步检查：
+
+- `SKILL.md` 和适配器是否通过校验；
+- active released 技能是否有中心源、Git release 内容是否存在、安装内容哈希是否漂移；
+- pending candidate、unreleased skill、unregistered skill、retired skill 是否残留；
+- Agent 根缺失链接、过期链接、冲突真实目录和同步错误；
+- 读取 hook 是否缺失、过期或不可读；
+- 事件账本是否缺失、不可读或存在损坏行；
+- 旧版 `skill-usage` / `skill-router` 工件是否残留。
+
+退出语义：
+
+- 默认：存在 `error` 时返回 `1`；
+- `--strict`：存在 `warning` 时也返回 `1`。
+
+常用审计 finding codes：
+
+| Code | 严重级别 | 含义 |
+| --- | --- | --- |
+| `skills_root_missing` / `skills_root_unreadable` | error | 中心库不存在或不可读 |
+| `registry_missing` | error | 注册表数据库不存在 |
+| `content_store_missing` | error | Git 内容仓库不可用 |
+| `invalid_skill` | error | 中心库技能校验失败 |
+| `missing_source` | error | active released 技能缺少中心源目录 |
+| `release_content_missing` | error | release 引用的 Git 内容不存在 |
+| `content_drift` | error | 中心库内容与 release 内容哈希不一致 |
+| `agent_conflicts` / `agent_sync_errors` | error | Agent 根存在真实目录冲突或链接错误 |
+| `event_ledger_unreadable` / `event_ledger_malformed` | error | 事件账本无法读取或包含坏行 |
+| `unmanaged_skill` | warning | Agent 根中存在未托管技能 |
+| `duplicate_skill` | warning | 同名技能出现在多个来源 |
+| `pending_candidates` / `pending_skill` / `unreleased_skill` | warning | 尚未发布的候选或技能 |
+| `unregistered_skill` | warning | 安装目录没有 registry 记录 |
+| `retired_skill_present` | warning | retired 技能仍在中心库 |
+| `agent_missing_links` / `agent_stale_links` | warning | Agent 根链接未同步 |
+| `hook_missing` / `hook_stale` / `hook_unreadable` | warning | 读取 hook 状态异常 |
+| `event_ledger_missing` / `event_ledger_disabled` | warning | 事件账本未初始化或被关闭 |
+| `legacy_artifact` | warning | 仍存在旧版 skill-usage/router 工件 |
+
+### 3.4 检索、用量与事件
+
+```bash
+# BM25 检索；usage-aware 会把读取次数和搜索命中注入排序
+skill-lifecycle search "commit push" --top 5 --usage-aware --json
+
+# 用量报告（读取账本 + 可选的旧账本迁移数据）
+skill-lifecycle usage report --missing --sort usage_score --json
+
+# 旧 .skill-usage.jsonl / shard / remote cache 去重迁移为 skill.read
+skill-lifecycle usage migrate --dry-run --json
+skill-lifecycle usage migrate --json
+
+# 事件查询与 hook 安装
+skill-lifecycle events summary --json
+skill-lifecycle events list --skill <name> --json
+skill-lifecycle events install-hook --json
+```
+
+事件种类包括 `skill.read`、`skill.search`、`skill.added`、`skill.changed`、
+`skill.removed`、`skill.invalid`、`skill.imported`、`candidate.promoted`、
+`candidate.rejected`、`release.rolled_back`、`skill.retired`、`merge.completed`、
+`split.completed`、`evaluation.completed` 等。账本只追加，不删除历史。
+
+### 3.5 统计看板
+
+```bash
+# 自包含 HTML（含数据表）
+skill-lifecycle visualize --output .skill-lifecycle/dashboard.html
+
+# 独立 SVG 复杂组图（适合 README / 文档）
+skill-lifecycle visualize --format svg --output docs/assets/dashboard.svg
+
+# JSON 摘要
+skill-lifecycle visualize --format svg --output /tmp/dashboard.svg --json
+```
+
+HTML/SVG 不依赖外部网络或脚本，可在浏览器中直接打开。
+
+### 3.6 回滚、退役与版本差异
+
+```bash
+# 回滚 release 指针（内容与历史保留）
+skill-lifecycle rollback <skill-name> --to 0.1.0 --reviewer <name> --reason "rollback"
+
+# 退役，不删除内容；可选指向替代技能
+skill-lifecycle retire <skill-name> --reviewer <name> \
+  --reason "superseded" --superseded-by <replacement>
+
+# 版本间 unified diff
+skill-lifecycle diff <skill-name> --from 0.1.0 --to 0.2.0
+```
+
+## 4. 全新机器初始化
+
+```bash
+git clone https://github.com/lanshi17/Model-Aware-Skill-Lifecycle-Platform.git
+cd Model-Aware-Skill-Lifecycle-Platform
+git clone <skills-library-url> ~/.agents/skills
+
+# 安装 CLI、扫描克隆库、首次自动审批、安装 hook、协调 Agent 链接、发现审计
+scripts/bootstrap.sh
+
+# 自定义 reviewer 或强制保留 pending 门禁
+scripts/bootstrap.sh --reviewer YOUR_NAME
+scripts/bootstrap.sh --no-approve
+```
+
+`bootstrap.sh` 在 repository 根的 `.skill-lifecycle/` 下保存 registry、Git repo 和
+看板。registry 已有记录时默认不再自动审批，除非显式传 `--approve`。
+
+## 5. 自动化与 CI
+
+```bash
+uv run ruff check .
+uv run mypy src tests
+uv run coverage run --branch -m pytest -q
+uv run coverage report
+```
+
+覆盖率门禁在 `pyproject.toml` 中配置为 `fail_under = 95`，CI 在 Python 3.11 上执行
+`uv sync --locked`、ruff、mypy 和分支覆盖率检查。技能库侧可在 CI/脚本中使用：
+
+```bash
+skill-lifecycle sync --dry-run --json
+skill-lifecycle audit --strict --json
+skill-lifecycle agents sync --dry-run --json
+```
+
+## 6. 常见问题
+
+| 现象 | 处理 |
+| --- | --- |
+| `audit` 报 `unmanaged_skill` / `duplicate_skill` | 先检查 Agent 根真实目录是否应迁入中心库；平台不会自动移动或删除真实目录。 |
+| `audit` 报 `content_drift` | 中心库内容与 release 不一致；重新 `sync --apply` 生成候选并审批，或确认本地变更来源。 |
+| `agents sync` 报冲突 | 目标 Agent 根存在真实目录；保留或手动迁移该目录后再运行 `agents sync`。 |
+| `agents sync` 报 `missing_sources` | 已发布技能的中心源目录不存在；恢复目录或回滚/退役该技能。 |
+| `audit --strict` 因 warning 失败 | 按 finding code 清理未托管、pending、旧 hook 或旧账本工件后再通过。 |
+| hook 未记录 `skill.read` | 运行 `events install-hook`；确认会话重新加载过 hook，或检查 `SKILL_LIFECYCLE_EVENTS` 是否设置为 off。 |
+| 需要迁移旧 skill-usage 数据 | 先运行 `usage migrate --dry-run --json`，确认计数后运行 `usage migrate --json`。 |
+
+## 7. 相关文档
+
+- [项目 README](../README.md)
+- [评估分析细节](evaluation-analytics.md)
+- [合成评估演示](synthetic-demo.md)
+- [规模验证计时记录](scale-timing.json)
+- [仓库开发与契约说明](../AGENTS.md)
