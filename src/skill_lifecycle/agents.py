@@ -120,7 +120,7 @@ def _released_targets(
     return tuple(desired), tuple(missing_sources)
 
 
-def _symlink_target(entry: Path) -> Path | None:
+def symlink_target(entry: Path) -> Path | None:
     try:
         raw = os.readlink(entry)
     except OSError:
@@ -131,7 +131,7 @@ def _symlink_target(entry: Path) -> Path | None:
     return target.resolve(strict=False)
 
 
-def _inside_central(target: Path, central: Path) -> bool:
+def inside_central(target: Path, central: Path) -> bool:
     return target == central or target.is_relative_to(central)
 
 
@@ -159,8 +159,8 @@ def _scan_root(
     unmanaged: list[str] = []
     for name, entry in sorted(entries.items()):
         if entry.is_symlink():
-            target = _symlink_target(entry)
-            if target is None or not _inside_central(target, central):
+            target = symlink_target(entry)
+            if target is None or not inside_central(target, central):
                 unmanaged.append(name)
                 continue
             if name in desired_set and target == central / name:

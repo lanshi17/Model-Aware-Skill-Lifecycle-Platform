@@ -125,6 +125,11 @@ def _scan_installed_skill(directory: Path) -> InstalledSkill:
     return _validated_skill(directory, files)
 
 
+def inspect_skill_directory(directory: Path) -> InstalledSkill:
+    """Read and validate one skill directory without scanning a root."""
+    return _scan_installed_skill(directory)
+
+
 def scan_installed(root: Path | str) -> tuple[InstalledSkill, ...]:
     """Scan non-hidden child directories containing ``SKILL.md``."""
     path = Path(root).expanduser()

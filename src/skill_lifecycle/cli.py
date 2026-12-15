@@ -31,6 +31,8 @@ from skill_lifecycle.analytics.report import (
     write_report,
 )
 from skill_lifecycle.analytics.store import AnalysisStore, plan_migration
+from skill_lifecycle.audit import AuditReport, build_audit_report
+from skill_lifecycle.discovery import DiscoveryReport, discover_skills
 from skill_lifecycle.domain.errors import LifecycleError
 from skill_lifecycle.domain.evaluation import RunConfig, UpgradeComparison
 from skill_lifecycle.domain.model import ModelProfile
@@ -112,6 +114,7 @@ from skill_lifecycle.usage import (
     build_usage_report,
     migrate_legacy_usage,
 )
+from skill_lifecycle.visualization import VisualizationResult, write_dashboard
 from skill_lifecycle.workflow_service import (
     WorkflowImportResult,
     WorkflowNotFoundError,
@@ -123,6 +126,7 @@ _DEFAULT_REPO = Path(".skill-lifecycle/repo")
 _DEFAULT_DATABASE = Path(".skill-lifecycle/registry.db")
 _DEFAULT_ANALYSIS_DATABASE = Path(".skill-lifecycle/analysis.db")
 _DEFAULT_REPORT_DIR = Path(".skill-lifecycle/report")
+_DEFAULT_DASHBOARD = Path(".skill-lifecycle/dashboard.html")
 
 
 @contextmanager
@@ -816,6 +820,91 @@ def _agents_sync(args: argparse.Namespace) -> int:
     )
     _print_agent_report(report, as_json=args.json)
     return 1 if _agent_sync_failed(report) else 0
+
+
+def _print_discovery(report: DiscoveryReport, *, as_json: bool) -> None:
+    if as_json:
+        print(json.dumps(asdict(report), indent=2, sort_keys=True))
+        return
+    print(
+        f"skills_root={report.skills_root} database={report.database or '-'} "
+        f"roots={','.join(report.roots) or '-'} "
+        f"discovered={len(report.skills)} "
+        f"counts={report.counts}"
+    )
+    for skill in report.skills:
+        print(
+            f"{skill.name}\t{skill.location}\t{skill.kind}\t"
+            f"valid={skill.valid}\t{skill.management}\t{skill.path}"
+        )
+    if report.duplicate_names:
+        print(f"duplicates={','.join(report.duplicate_names)}")
+
+
+def _discover(args: argparse.Namespace) -> int:
+    root = _resolved_skills_root(args)
+    report = discover_skills(
+        skills_root=root,
+        database=args.database,
+    )
+    _print_discovery(report, as_json=args.json)
+    return 0
+
+
+def _print_audit(report: AuditReport, *, as_json: bool) -> None:
+    if as_json:
+        print(json.dumps(asdict(report), indent=2, sort_keys=True))
+        return
+    for finding in report.findings:
+        print(
+            f"{finding.severity}\t{finding.code}\t"
+            f"{finding.asset or '-'}\t{finding.path or '-'}\t"
+            f"{finding.message}"
+        )
+    print(
+        f"status={report.status} errors={report.errors} "
+        f"warnings={report.warnings} discovered={report.discovered} "
+        f"managed={report.managed}"
+    )
+
+
+def _audit(args: argparse.Namespace) -> int:
+    root = _resolved_skills_root(args)
+    report = build_audit_report(
+        skills_root=root,
+        database=args.database,
+        repo=args.repo,
+        event_log=args.event_log,
+    )
+    _print_audit(report, as_json=args.json)
+    if report.errors:
+        return 1
+    return 1 if args.strict and report.warnings else 0
+
+
+def _print_visualization(result: VisualizationResult, *, as_json: bool) -> None:
+    if as_json:
+        print(json.dumps(asdict(result), indent=2, sort_keys=True))
+        return
+    print(
+        f"dashboard: {result.output}\n"
+        f"status={result.status} managed={result.managed} "
+        f"released={result.released} reads={result.reads} "
+        f"devices={result.devices} audit_errors={result.audit_errors} "
+        f"audit_warnings={result.audit_warnings}"
+    )
+
+
+def _visualize(args: argparse.Namespace) -> int:
+    result = write_dashboard(
+        output=args.output,
+        skills_root=_resolved_skills_root(args),
+        database=args.database,
+        repo=args.repo,
+        event_log=args.event_log,
+    )
+    _print_visualization(result, as_json=args.json)
+    return 0
 
 
 def _retire(args: argparse.Namespace) -> int:
@@ -2456,6 +2545,49 @@ def build_parser() -> argparse.ArgumentParser:
     agents_sync.add_argument("--dry-run", action="store_true")
     agents_sync.add_argument("--json", action="store_true")
     agents_sync.set_defaults(handler=_agents_sync)
+
+    discover_parser = subparsers.add_parser(
+        "discover",
+        help="discover skills across the central library and agent roots",
+    )
+    _add_database_argument(discover_parser)
+    discover_parser.add_argument(
+        "--skills-root",
+        type=Path,
+        help="default: $SKILL_LIFECYCLE_SKILLS_ROOT or ~/.agents/skills",
+    )
+    discover_parser.add_argument("--json", action="store_true")
+    discover_parser.set_defaults(handler=_discover)
+
+    audit_parser = subparsers.add_parser(
+        "audit",
+        help="audit skill files, releases, agent links, hook, and event ledger",
+    )
+    _add_repo_database_arguments(audit_parser)
+    _add_events_ledger_arguments(audit_parser)
+    audit_parser.add_argument("--json", action="store_true")
+    audit_parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="exit nonzero when warnings are present",
+    )
+    audit_parser.set_defaults(handler=_audit)
+
+    visualize_parser = subparsers.add_parser(
+        "visualize",
+        aliases=["dashboard"],
+        help="render a self-contained HTML statistics dashboard",
+    )
+    _add_repo_database_arguments(visualize_parser)
+    _add_events_ledger_arguments(visualize_parser)
+    visualize_parser.add_argument(
+        "--output",
+        type=Path,
+        default=_DEFAULT_DASHBOARD,
+        help="HTML output path (default: .skill-lifecycle/dashboard.html)",
+    )
+    visualize_parser.add_argument("--json", action="store_true")
+    visualize_parser.set_defaults(handler=_visualize)
 
     events_parser = subparsers.add_parser(
         "events", help="inspect lifecycle events or install the skill read hook"

@@ -24,10 +24,18 @@ uv run skill-lifecycle sync --apply --json
 uv run skill-lifecycle approve NAME VERSION --reviewer REVIEWER --reason "..."
 uv run skill-lifecycle retire NAME --reviewer REVIEWER --reason "..."
 
-# 跨 Agent 链接
-uv run skill-lifecycle agents status --json
-uv run skill-lifecycle agents sync --dry-run --json
-uv run skill-lifecycle agents sync --json
+ # 跨 Agent 链接
+ uv run skill-lifecycle agents status --json
+ uv run skill-lifecycle agents sync --dry-run --json
+ uv run skill-lifecycle agents sync --json
+
+ # 自动发现与审计
+ uv run skill-lifecycle discover --json
+ uv run skill-lifecycle audit --json
+ uv run skill-lifecycle audit --strict
+
+# 统计可视化（自包含 HTML + 复杂组图）
+uv run skill-lifecycle visualize --output .skill-lifecycle/dashboard.html
 
 # 路由、事件与用量
 uv run skill-lifecycle search "QUERY" --top 5 --usage-aware --json
@@ -47,8 +55,11 @@ uv run skill-lifecycle report --help
 - `src/skill_lifecycle/domain/`：无框架依赖的模型、解析器、发布状态机、合并/拆分与 workflow DAG 校验。
 - `src/skill_lifecycle/spec/`：`SKILL.md`、bundle、adapter 与 workflow JSON 校验。
 - `src/skill_lifecycle/storage/`：Git 内容仓库、内存/SQLite 注册表、目录 trace store。
-- `src/skill_lifecycle/installed.py`：扫描安装技能目录并生成生命周期事件、暂存候选。
-- `src/skill_lifecycle/agents.py`：发现 Agent 技能根并对已发布技能执行符号链接协调。
+ - `src/skill_lifecycle/installed.py`：扫描安装技能目录并生成生命周期事件、暂存候选。
+ - `src/skill_lifecycle/agents.py`：发现 Agent 技能根并对已发布技能执行符号链接协调。
+ - `src/skill_lifecycle/discovery.py`：跨中心库与 Agent 根自动发现技能、识别链接/未托管/重复项。
+ - `src/skill_lifecycle/audit.py`：审计文件、发布内容哈希、Agent 链接、hook、事件账本与遗留工件。
+ - `src/skill_lifecycle/visualization.py`：生成自包含 HTML 仪表盘与六面板复杂组图，汇总用量、活跃度、Agent 分发、管理状态与审计结果。
 - `src/skill_lifecycle/events.py`、`usage.py`、`routing.py`：事件账本、用量迁移/统计与 BM25 检索。
 - `src/skill_lifecycle/execution/`、`optimization/`、`analytics/`：回放、优化器适配与分析报告。
 - `src/skill_lifecycle/cli.py`：`skill-lifecycle` 命令行入口。
