@@ -45,6 +45,21 @@ The writer also records `artifact_ref`, `run_id`, `comparison_id`,
 the existing `comparison` and `traces` keys, and the table/output/exit behavior
 is unchanged.
 
+### Optional trace payload persistence
+
+```bash
+uv run skill-lifecycle evaluate ... --trace-dir artifacts/traces
+```
+
+A harness outcome may include an optional JSON object `trace_payload` next to
+its `trace_ref`. With `--trace-dir`, each payload is written atomically as
+canonical sorted JSON at `<trace-dir>/<trace_ref>.json` through the injectable
+`TraceStore` interface; case records and evaluation summaries still contain only
+`trace_ref`. Without `--trace-dir`, payloads are not written and only trace
+references are captured. Trace refs must be relative `/`-separated locators with
+no empty, `.`, or `..` segments, and re-saving a ref with different content is
+rejected instead of overwriting the first payload.
+
 ## 2. Ingestion and storage model
 
 ```bash

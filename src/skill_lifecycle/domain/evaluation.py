@@ -80,20 +80,43 @@ class EvaluationRun(BaseModel):
 
     @model_validator(mode="after")
     def _config_assets(self) -> Self:
-        if self.config in _SKILL_BEARING and self.asset_version is None:
-            raise ValueError(f"{self.config.value} requires asset_version")
-        if self.config is RunConfig.NEW_NO_SKILL and (
-            self.asset_version is not None or self.workflow_version is not None
-        ):
-            raise ValueError("new-model+no-skill must not carry asset versions")
-        if self.config is RunConfig.NEW_OPTIMIZED_WORKFLOW and self.workflow_version is None:
-            raise ValueError("new-model+optimized-workflow requires workflow_version")
-        if (
-            self.config is not RunConfig.NEW_OPTIMIZED_WORKFLOW
-            and self.workflow_version is not None
-        ):
-            raise ValueError(f"{self.config.value} must not carry workflow_version")
+        _validate_skill_bearing_asset(self.config, self.asset_version)
+        _validate_no_skill_versions(
+            self.config, self.asset_version, self.workflow_version
+        )
+        _validate_workflow_version(self.config, self.workflow_version)
         return self
+
+
+def _validate_skill_bearing_asset(
+    config: RunConfig, asset_version: SemVer | None
+) -> None:
+    if config in _SKILL_BEARING and asset_version is None:
+        raise ValueError(f"{config.value} requires asset_version")
+
+
+def _validate_no_skill_versions(
+    config: RunConfig,
+    asset_version: SemVer | None,
+    workflow_version: SemVer | None,
+) -> None:
+    if config is RunConfig.NEW_NO_SKILL and (
+        asset_version is not None or workflow_version is not None
+    ):
+        raise ValueError("new-model+no-skill must not carry asset versions")
+
+
+def _validate_workflow_version(
+    config: RunConfig, workflow_version: SemVer | None
+) -> None:
+    if config is RunConfig.NEW_OPTIMIZED_WORKFLOW:
+        if workflow_version is None:
+            raise ValueError(
+                "new-model+optimized-workflow requires workflow_version"
+            )
+        return
+    if workflow_version is not None:
+        raise ValueError(f"{config.value} must not carry workflow_version")
 
 
 class MetricDelta(BaseModel):
@@ -112,6 +135,42 @@ class MetricDelta(BaseModel):
     safety_violations: int
 
 
+def _validate_comparison_configs(runs: tuple[EvaluationRun, ...]) -> None:
+    configs = [run.config for run in runs]
+    if len(set(configs)) != len(configs):
+        raise ValueError("each run config may appear at most once")
+    missing = frozenset(RunConfig) - set(configs)
+    if missing:
+        raise ValueError(
+            "comparison must include every run config, missing: "
+            + ", ".join(sorted(config.value for config in missing))
+        )
+
+
+def _validate_comparison_scope(runs: tuple[EvaluationRun, ...]) -> None:
+    if len({run.task_set_id for run in runs}) != 1:
+        raise ValueError("all runs must use the same task set")
+    if len({run.evaluator_id for run in runs}) != 1:
+        raise ValueError("all runs must use the same evaluator")
+
+
+def _validate_comparison_models(
+    old_model_id: str,
+    new_model_id: str,
+    runs: tuple[EvaluationRun, ...],
+) -> None:
+    for run in runs:
+        expected = (
+            old_model_id
+            if run.config is RunConfig.OLD_MODEL_OLD_SKILL
+            else new_model_id
+        )
+        if run.model_id != expected:
+            raise ValueError(
+                f"{run.config.value} must run on {expected!r}, got {run.model_id!r}"
+            )
+
+
 class UpgradeComparison(BaseModel):
     """The documented six-configuration comparison for one model upgrade."""
 
@@ -123,29 +182,9 @@ class UpgradeComparison(BaseModel):
 
     @model_validator(mode="after")
     def _comparable(self) -> Self:
-        configs = [run.config for run in self.runs]
-        if len(set(configs)) != len(configs):
-            raise ValueError("each run config may appear at most once")
-        missing = frozenset(RunConfig) - set(configs)
-        if missing:
-            raise ValueError(
-                "comparison must include every run config, missing: "
-                + ", ".join(sorted(config.value for config in missing))
-            )
-        if len({run.task_set_id for run in self.runs}) != 1:
-            raise ValueError("all runs must use the same task set")
-        if len({run.evaluator_id for run in self.runs}) != 1:
-            raise ValueError("all runs must use the same evaluator")
-        for run in self.runs:
-            expected = (
-                self.old_model_id
-                if run.config is RunConfig.OLD_MODEL_OLD_SKILL
-                else self.new_model_id
-            )
-            if run.model_id != expected:
-                raise ValueError(
-                    f"{run.config.value} must run on {expected!r}, got {run.model_id!r}"
-                )
+        _validate_comparison_configs(self.runs)
+        _validate_comparison_scope(self.runs)
+        _validate_comparison_models(self.old_model_id, self.new_model_id, self.runs)
         return self
 
     def run_for(self, config: RunConfig) -> EvaluationRun:

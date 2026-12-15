@@ -131,6 +131,7 @@ def _write_harness(root: Path) -> str:
         "    'tool_calls': 2,\n"
         "    'human_interventions': 0,\n"
         "    'trace_ref': 'trace/' + request['model_id'] + '/' + request['task_id'],\n"
+        "    'trace_payload': {'model': request['model_id'], 'task': request['task_id']},\n"
         "}))\n",
         encoding="utf-8",
     )
@@ -148,6 +149,7 @@ def test_evaluate_runs_six_configurations(
     legacy = tmp_path / "legacy.txt"
     legacy.write_text("LEGACY RULES.\n", encoding="utf-8")
     output = tmp_path / "comparison.json"
+    trace_dir = tmp_path / "trace-payloads"
 
     assert (
         main(
@@ -179,6 +181,8 @@ def test_evaluate_runs_six_configurations(
                 "2.0.0",
                 "--output",
                 str(output),
+                "--trace-dir",
+                str(trace_dir),
             ]
         )
         == 0
@@ -200,6 +204,11 @@ def test_evaluate_runs_six_configurations(
     assert "+0.300" in stdout
     assert "written:" in stdout
     assert "records written:" not in stdout
+    assert "trace payloads written:" in stdout
+    assert "(12)" in stdout
+    assert json.loads(
+        (trace_dir / "trace" / "claude-next" / "c1.json").read_text(encoding="utf-8")
+    ) == {"model": "claude-next", "task": "c1"}
 
     payload = json.loads(output.read_text(encoding="utf-8"))
     assert set(payload) == {"comparison", "traces"}

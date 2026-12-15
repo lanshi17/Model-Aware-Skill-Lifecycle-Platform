@@ -1,0 +1,20 @@
+{
+  "cases": [
+    {
+      "id": "rct-primary-outcome",
+      "prompt": "Extract the design, population, primary outcome, effect estimate, and risk-of-bias domains from the supplied randomized trial report.",
+      "metadata": {
+        "focus": "rct-extraction",
+        "difficulty": "medium"
+      }
+    },
+    {
+      "id": "abstract-fulltext-conflict",
+      "prompt": "The abstract reports a different sample size than the methods table. Identify the conflict, preserve both numbers with source locators, and rate the reporting concern.",
+      "metadata": {
+        "focus": "consistency-check",
+        "difficulty": "hard"
+      }
+    }
+  ]
+}

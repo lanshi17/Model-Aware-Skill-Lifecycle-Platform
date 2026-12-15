@@ -63,6 +63,50 @@ class SplitOutcome:
     results: Mapping[SkillName, ImportResult]
 
 
+def _ensure_task_set_coverage(
+    required: frozenset[str], declared: tuple[str, ...]
+) -> None:
+    missing = required - set(declared)
+    if missing:
+        raise MergeStateError(
+            "task_sets must include every source evaluation task set; "
+            f"missing: {', '.join(sorted(missing))}"
+        )
+
+
+def _validate_merge_operation(
+    plan: MergePlan,
+    content: Mapping[SkillName, Mapping[str, bytes]],
+    registry: MetadataRegistry,
+) -> None:
+    if plan.operation is OperationKind.DEDUPLICATE:
+        first_name = plan.sources[0]
+        first = _normalized(content[first_name])
+        for name in plan.sources[1:]:
+            if _normalized(content[name]) != first:
+                raise MergeStateError(
+                    "deduplicate requires identical released content; "
+                    f"{name} differs from {first_name}"
+                )
+        return
+    if registry.get_skill(plan.result_name) is not None:
+        raise MergeStateError(
+            f"{plan.operation.value} creates a new skill, but "
+            f"{plan.result_name!r} is already registered"
+        )
+
+
+def _validate_merge_dependencies(
+    plan: MergePlan, registry: MetadataRegistry
+) -> None:
+    for dependency in plan.dependencies:
+        dependency_record = registry.get_skill(dependency)
+        if dependency_record is None:
+            raise MergeStateError(f"unknown dependency {dependency!r}")
+        if dependency_record.status is not RecordStatus.ACTIVE:
+            raise MergeStateError(f"dependency {dependency!r} is retired")
+
+
 class MergeService:
     """Validates merge/split plans against releases and executes them.
 
@@ -82,58 +126,65 @@ class MergeService:
         self._clock = clock or _utc_now
         self._skills = SkillService(content_store, registry, clock=self._clock)
 
-    def validate(self, plan: MergePlan) -> MergeValidation:
-        """Resolve sources and enforce that original task sets survive."""
+    def _resolve_sources(
+        self, names: tuple[SkillName, ...]
+    ) -> tuple[
+        dict[SkillName, SkillRecord],
+        dict[SkillName, Mapping[str, bytes]],
+        dict[SkillName, frozenset[str]],
+    ]:
         sources: dict[SkillName, SkillRecord] = {}
         content: dict[SkillName, Mapping[str, bytes]] = {}
         task_sets: dict[SkillName, frozenset[str]] = {}
-        for name in plan.sources:
+        for name in names:
             record = self._released(name)
             sources[name] = record
             relative = _released_content(self._content, record, name)
             content[name] = relative
             task_sets[name] = _evaluation_task_sets(relative)
+        return sources, content, task_sets
 
+    def validate(self, plan: MergePlan) -> MergeValidation:
+        """Resolve sources and enforce that original task sets survive."""
+        sources, content, task_sets = self._resolve_sources(plan.sources)
         required = frozenset[str]().union(*task_sets.values())
         if not required:
             raise MergeStateError(
                 "sources have no evaluations/ task sets, so replayed behaviour "
                 "cannot be preserved"
             )
-        missing = required - set(plan.task_sets)
-        if missing:
-            raise MergeStateError(
-                "task_sets must include every source evaluation task set; "
-                f"missing: {', '.join(sorted(missing))}"
-            )
-
-        if plan.operation is OperationKind.DEDUPLICATE:
-            first_name = plan.sources[0]
-            first = _normalized(content[first_name])
-            for name in plan.sources[1:]:
-                if _normalized(content[name]) != first:
-                    raise MergeStateError(
-                        "deduplicate requires identical released content; "
-                        f"{name} differs from {first_name}"
-                    )
-        elif self._registry.get_skill(plan.result_name) is not None:
-            raise MergeStateError(
-                f"{plan.operation.value} creates a new skill, but "
-                f"{plan.result_name!r} is already registered"
-            )
-
-        for dependency in plan.dependencies:
-            dependency_record = self._registry.get_skill(dependency)
-            if dependency_record is None:
-                raise MergeStateError(f"unknown dependency {dependency!r}")
-            if dependency_record.status is not RecordStatus.ACTIVE:
-                raise MergeStateError(f"dependency {dependency!r} is retired")
+        _ensure_task_set_coverage(required, plan.task_sets)
+        _validate_merge_operation(plan, content, self._registry)
+        _validate_merge_dependencies(plan, self._registry)
         return MergeValidation(
             plan=plan,
             sources=sources,
             content=content,
             evaluation_task_sets=task_sets,
         )
+
+    @staticmethod
+    def _deduplicate_reviewer(reviewer: str | None) -> str:
+        if reviewer is None or not reviewer.strip():
+            raise MergeStateError(
+                "deduplicate retires skills and requires a reviewer"
+            )
+        return reviewer
+
+    @staticmethod
+    def _publish_inputs(
+        *,
+        operation: OperationKind,
+        version: SemVer | None,
+        files: Mapping[str, str | bytes] | None,
+        decision: ApprovalDecision | None,
+    ) -> tuple[SemVer, Mapping[str, str | bytes], ApprovalDecision]:
+        if version is None or files is None or decision is None:
+            raise MergeStateError(
+                f"{operation.value} requires a version, an authored bundle, "
+                "and an approval decision"
+            )
+        return version, files, decision
 
     def merge(
         self,
@@ -152,27 +203,23 @@ class MergeService:
         """
         validation = self.validate(plan)
         if plan.operation is OperationKind.DEDUPLICATE:
-            if reviewer is None or not reviewer.strip():
-                raise MergeStateError(
-                    "deduplicate retires skills and requires a reviewer"
-                )
-            return self._deduplicate(validation, reviewer)
-        if version is None or files is None or decision is None:
-            raise MergeStateError(
-                f"{plan.operation.value} requires a version, an authored bundle, "
-                "and an approval decision"
+            return self._deduplicate(
+                validation, self._deduplicate_reviewer(reviewer)
             )
-        return self._publish(validation, version, files, decision)
+        checked_version, checked_files, checked_decision = self._publish_inputs(
+            operation=plan.operation,
+            version=version,
+            files=files,
+            decision=decision,
+        )
+        return self._publish(
+            validation,
+            checked_version,
+            checked_files,
+            checked_decision,
+        )
 
-    def split(
-        self,
-        plan: SplitPlan,
-        *,
-        bundles: Mapping[SkillName, Mapping[str, str | bytes]],
-        versions: Mapping[SkillName, SemVer],
-        decisions: Mapping[SkillName, ApprovalDecision] | None = None,
-    ) -> SplitOutcome:
-        """Publish one new skill per split result, validating all bundles first."""
+    def _validate_split_source(self, plan: SplitPlan) -> None:
         source = self._released(plan.source)
         relative = _released_content(self._content, source, plan.source)
         task_sets = _evaluation_task_sets(relative)
@@ -180,29 +227,53 @@ class MergeService:
             raise MergeStateError(
                 f"{plan.source!r} has no evaluations/ task sets to replay"
             )
-        missing = task_sets - set(plan.task_sets)
-        if missing:
-            raise MergeStateError(
-                "task_sets must include every source evaluation task set; "
-                f"missing: {', '.join(sorted(missing))}"
-            )
+        _ensure_task_set_coverage(task_sets, plan.task_sets)
+
+    @staticmethod
+    def _require_split_result_maps(
+        plan: SplitPlan,
+        bundles: Mapping[SkillName, Mapping[str, str | bytes]],
+        versions: Mapping[SkillName, SemVer],
+    ) -> None:
         if set(bundles) != set(plan.results):
             raise MergeStateError("bundles must provide exactly the split results")
         if set(versions) != set(plan.results):
             raise MergeStateError("versions must cover exactly the split results")
 
+    def _validate_split_bundle(
+        self,
+        name: SkillName,
+        bundles: Mapping[SkillName, Mapping[str, str | bytes]],
+    ) -> None:
+        if self._registry.get_skill(name) is not None:
+            raise MergeStateError(
+                f"split creates new skills, but {name!r} is already registered"
+            )
+        parsed = parse_skill_bundle(bundles[name]).require_skill()
+        if parsed.name != name:
+            raise MergeStateError(
+                f"bundle for {name!r} declares skill {parsed.name!r}"
+            )
+
+    def _validate_split_inputs(
+        self,
+        plan: SplitPlan,
+        bundles: Mapping[SkillName, Mapping[str, str | bytes]],
+        versions: Mapping[SkillName, SemVer],
+        decisions: Mapping[SkillName, ApprovalDecision] | None,
+    ) -> None:
+        self._require_split_result_maps(plan, bundles, versions)
         for name in plan.results:
-            if self._registry.get_skill(name) is not None:
-                raise MergeStateError(
-                    f"split creates new skills, but {name!r} is already registered"
-                )
-            parsed = parse_skill_bundle(bundles[name]).require_skill()
-            if parsed.name != name:
-                raise MergeStateError(
-                    f"bundle for {name!r} declares skill {parsed.name!r}"
-                )
+            self._validate_split_bundle(name, bundles)
             self._check_decision(decisions, name, versions[name])
 
+    def _import_split_results(
+        self,
+        plan: SplitPlan,
+        bundles: Mapping[SkillName, Mapping[str, str | bytes]],
+        versions: Mapping[SkillName, SemVer],
+        decisions: Mapping[SkillName, ApprovalDecision] | None,
+    ) -> dict[SkillName, ImportResult]:
         results: dict[SkillName, ImportResult] = {}
         for name in plan.results:
             decision = None if decisions is None else decisions.get(name)
@@ -216,6 +287,22 @@ class MergeService:
                 origin=RevisionOrigin.HUMAN,
                 message=f"split {plan.source} -> {name} {versions[name]}",
             )
+        return results
+
+    def split(
+        self,
+        plan: SplitPlan,
+        *,
+        bundles: Mapping[SkillName, Mapping[str, str | bytes]],
+        versions: Mapping[SkillName, SemVer],
+        decisions: Mapping[SkillName, ApprovalDecision] | None = None,
+    ) -> SplitOutcome:
+        """Publish one new skill per split result, validating all bundles first."""
+        self._validate_split_source(plan)
+        self._validate_split_inputs(plan, bundles, versions, decisions)
+        results = self._import_split_results(
+            plan, bundles, versions, decisions
+        )
         return SplitOutcome(plan=plan, results=results)
 
     def _deduplicate(

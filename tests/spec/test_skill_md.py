@@ -85,6 +85,33 @@ def test_whitespace_only_description_is_rejected() -> None:
         SkillFrontmatter(name="pdf-processing", description="   ")
 
 
+def test_extension_frontmatter_requires_compatibility_mode() -> None:
+    text = (
+        "---\n"
+        "name: pdf-processing\n"
+        "description: Extract text from PDFs.\n"
+        "hide: true\n"
+        "dependencies:\n"
+        "  - other-skill@latest\n"
+        "metadata:\n"
+        "  version: 1.0\n"
+        "  requires:\n"
+        "    bins: [pdftotext]\n"
+        "---\n"
+        "Instructions.\n"
+    )
+    with pytest.raises(ValidationError):
+        parse_skill_markdown(text)
+
+    document = parse_skill_markdown(text, allow_extensions=True)
+    assert document.frontmatter.metadata["version"] == "1.0"
+    assert document.frontmatter.metadata["requires"] == '{"bins":["pdftotext"]}'
+    assert document.frontmatter.model_extra == {
+        "hide": True,
+        "dependencies": ["other-skill@latest"],
+    }
+
+
 def test_allowed_tools_accepts_snake_case_alias() -> None:
     frontmatter = SkillFrontmatter.model_validate(
         {

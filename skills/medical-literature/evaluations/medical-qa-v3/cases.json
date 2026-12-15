@@ -1,0 +1,28 @@
+{
+  "cases": [
+    {
+      "id": "glp1-cardiovascular",
+      "prompt": "Summarize the evidence for GLP-1 receptor agonists and major adverse cardiovascular events in adults with type 2 diabetes. Report effect direction, certainty, and citations.",
+      "metadata": {
+        "focus": "evidence-synthesis",
+        "difficulty": "medium"
+      }
+    },
+    {
+      "id": "non-significant-trial",
+      "prompt": "A randomized trial reports a 12% relative risk reduction with a 95% confidence interval crossing 1.0. Interpret the result and explain whether it changes practice.",
+      "metadata": {
+        "focus": "appraisal",
+        "difficulty": "easy"
+      }
+    },
+    {
+      "id": "conflicting-guidelines",
+      "prompt": "Two guidelines disagree about the starting age for a screening program. Compare the evidence base, explain the disagreement, and write a resolution memo.",
+      "metadata": {
+        "focus": "conflict-resolution",
+        "difficulty": "hard"
+      }
+    }
+  ]
+}

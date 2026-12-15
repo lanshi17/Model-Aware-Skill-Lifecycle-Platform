@@ -240,6 +240,93 @@ _MIGRATION_DESCRIPTIONS: dict[int, tuple[str, ...]] = {
 }
 
 
+def _read_schema_metadata(
+    connection: sqlite3.Connection,
+) -> tuple[int | None, set[str]]:
+    tables = {
+        row[0]
+        for row in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+        )
+    }
+    version: int | None = None
+    if "schema_version" in tables:
+        row = connection.execute(
+            "SELECT version FROM schema_version WHERE id = 1"
+        ).fetchone()
+        if row is not None:
+            version = int(row[0])
+    return version, tables
+
+
+def _has_legacy_tables(tables: set[str]) -> bool:
+    return any(table in tables for table in _LEGACY_ANALYTICS_TABLES)
+
+
+def _inspect_schema(path: Path) -> tuple[int | None, bool, bool]:
+    try:
+        connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+        try:
+            version, tables = _read_schema_metadata(connection)
+        finally:
+            connection.close()
+    except sqlite3.Error as exc:
+        raise AnalyticsError(f"cannot inspect database {path}: {exc}") from exc
+    legacy = _has_legacy_tables(tables)
+    return version, legacy, bool(tables)
+
+
+def _migration_version_label(
+    version: int | None, *, legacy: bool, has_tables: bool
+) -> tuple[int, str]:
+    if version is not None:
+        return version, f"v{version}"
+    if legacy:
+        return 1, "legacy-v1-without-version-table"
+    if has_tables:
+        return 0, "metadata-only-or-unrelated-schema"
+    return 0, "empty"
+
+
+def _schema_migration_changes(current_version: int) -> list[str]:
+    if current_version >= SCHEMA_VERSION:
+        return []
+    if current_version == 1:
+        return list(_MIGRATION_DESCRIPTIONS[1])
+    return [
+        "create all v2 analysis tables, indexes, and views",
+        "leave existing metadata tables and payloads unchanged",
+        "set schema_version to 2",
+    ]
+
+
+def _existing_migration_plan(
+    path: Path,
+    *,
+    version: int | None,
+    legacy: bool,
+    has_tables: bool,
+) -> dict[str, object]:
+    current_version, current_label = _migration_version_label(
+        version, legacy=legacy, has_tables=has_tables
+    )
+    if current_version > SCHEMA_VERSION:
+        raise AnalyticsError(
+            f"analysis schema version {current_version} is newer than "
+            f"supported version {SCHEMA_VERSION}"
+        )
+    changes = _schema_migration_changes(current_version)
+    return {
+        "database": str(path),
+        "exists": True,
+        "current_version": current_version,
+        "current_label": current_label,
+        "target_version": SCHEMA_VERSION,
+        "backup_required": has_tables and current_version < SCHEMA_VERSION,
+        "changes": changes,
+    }
+
+
 def plan_migration(database: Path | str) -> dict[str, object]:
     """Inspect a database without creating tables or changing its version."""
     target = str(database)
@@ -264,66 +351,13 @@ def plan_migration(database: Path | str) -> dict[str, object]:
             "backup_required": False,
             "changes": ["create new v2 analysis database and schema"],
         }
-
-    try:
-        connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
-        try:
-            tables = {
-                row[0]
-                for row in connection.execute(
-                    "SELECT name FROM sqlite_master WHERE type = 'table'"
-                )
-            }
-            version: int | None = None
-            if "schema_version" in tables:
-                row = connection.execute(
-                    "SELECT version FROM schema_version WHERE id = 1"
-                ).fetchone()
-                if row is not None:
-                    version = int(row[0])
-        finally:
-            connection.close()
-    except sqlite3.Error as exc:
-        raise AnalyticsError(f"cannot inspect database {path}: {exc}") from exc
-
-    legacy = any(table in tables for table in _LEGACY_ANALYTICS_TABLES)
-    if version is not None:
-        current_version = version
-        current_label = f"v{version}"
-    elif legacy:
-        current_version = 1
-        current_label = "legacy-v1-without-version-table"
-    elif tables:
-        current_version = 0
-        current_label = "metadata-only-or-unrelated-schema"
-    else:
-        current_version = 0
-        current_label = "empty"
-
-    if current_version > SCHEMA_VERSION:
-        raise AnalyticsError(
-            f"analysis schema version {current_version} is newer than "
-            f"supported version {SCHEMA_VERSION}"
-        )
-    if current_version >= SCHEMA_VERSION:
-        changes: list[str] = []
-    elif current_version == 1:
-        changes = list(_MIGRATION_DESCRIPTIONS[1])
-    else:
-        changes = [
-            "create all v2 analysis tables, indexes, and views",
-            "leave existing metadata tables and payloads unchanged",
-            "set schema_version to 2",
-        ]
-    return {
-        "database": str(path),
-        "exists": True,
-        "current_version": current_version,
-        "current_label": current_label,
-        "target_version": SCHEMA_VERSION,
-        "backup_required": bool(tables) and current_version < SCHEMA_VERSION,
-        "changes": changes,
-    }
+    version, legacy, has_tables = _inspect_schema(path)
+    return _existing_migration_plan(
+        path,
+        version=version,
+        legacy=legacy,
+        has_tables=has_tables,
+    )
 
 
 class AnalysisStore:
@@ -380,52 +414,57 @@ class AnalysisStore:
         else:
             self._connection.commit()
 
+    def _bootstrap_schema(self, now: str) -> int:
+        if self._has_legacy_analytics_tables():
+            self.last_backup_path = self._backup_before_migration()
+            self._connection.execute(_VERSION_TABLE_SQL)
+            self._connection.execute(
+                "INSERT INTO schema_version (id, version, updated_at) "
+                "VALUES (1, 1, ?)",
+                (now,),
+            )
+            return 1
+        self.last_backup_path = self._backup_before_migration()
+        self._execute_schema()
+        self._set_schema_version(SCHEMA_VERSION, now)
+        self._record_migration(0, SCHEMA_VERSION, now)
+        return SCHEMA_VERSION
+
+    def _apply_migrations(self, version: int, now: str) -> None:
+        while version < SCHEMA_VERSION:
+            statements = _MIGRATIONS.get(version)
+            if statements is None:  # pragma: no cover - defensive
+                raise AnalyticsError(
+                    f"no migration from analysis schema version {version}"
+                )
+            for statement in statements:
+                self._connection.execute(statement)
+            next_version = version + 1
+            self._record_migration(version, next_version, now)
+            self._set_schema_version(next_version, now)
+            version = next_version
+
+    def _initialize_schema_transaction(self, now: str) -> None:
+        with self.transaction():
+            version = self._read_schema_version()
+            if version is None:
+                version = self._bootstrap_schema(now)
+            self._migrate_schema(version, now)
+
+    def _migrate_schema(self, version: int, now: str) -> None:
+        if version > SCHEMA_VERSION:
+            raise AnalyticsError(
+                f"analysis schema version {version} is newer than "
+                f"supported version {SCHEMA_VERSION}"
+            )
+        if version < SCHEMA_VERSION and self.last_backup_path is None:
+            self.last_backup_path = self._backup_before_migration()
+        self._apply_migrations(version, now)
+
     def _initialize_schema(self) -> None:
         now = datetime.now(UTC).isoformat()
         try:
-            with self.transaction():
-                version = self._read_schema_version()
-                if version is None:
-                    if self._has_legacy_analytics_tables():
-                        self.last_backup_path = self._backup_before_migration()
-                        self._connection.execute(_VERSION_TABLE_SQL)
-                        self._connection.execute(
-                            "INSERT INTO schema_version (id, version, updated_at) "
-                            "VALUES (1, 1, ?)",
-                            (now,),
-                        )
-                        version = 1
-                    else:
-                        self.last_backup_path = self._backup_before_migration()
-                        self._execute_schema()
-                        self._set_schema_version(SCHEMA_VERSION, now)
-                        self._record_migration(0, SCHEMA_VERSION, now)
-                        version = SCHEMA_VERSION
-
-                if (
-                    version is not None
-                    and version < SCHEMA_VERSION
-                    and self.last_backup_path is None
-                ):
-                    self.last_backup_path = self._backup_before_migration()
-
-                if version > SCHEMA_VERSION:
-                    raise AnalyticsError(
-                        f"analysis schema version {version} is newer than "
-                        f"supported version {SCHEMA_VERSION}"
-                    )
-                while version < SCHEMA_VERSION:
-                    statements = _MIGRATIONS.get(version)
-                    if statements is None:  # pragma: no cover - defensive
-                        raise AnalyticsError(
-                            f"no migration from analysis schema version {version}"
-                        )
-                    for statement in statements:
-                        self._connection.execute(statement)
-                    next_version = version + 1
-                    self._record_migration(version, next_version, now)
-                    self._set_schema_version(next_version, now)
-                    version = next_version
+            self._initialize_schema_transaction(now)
         except AnalyticsError:
             self._connection.close()
             raise
@@ -465,17 +504,21 @@ class AnalysisStore:
             (from_version, to_version, now),
         )
 
-    def _backup_before_migration(self) -> Path | None:
+    def _backup_source(self) -> Path | None:
         path = self._database_path
         if path is None or not path.exists() or not self._has_any_tables():
             return None
+        return path
+
+    def _unique_backup_path(self, path: Path) -> Path:
         backup = path.with_name(path.name + ".pre-v2.bak")
-        if backup.exists():
-            stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-            suffix = uuid.uuid4().hex[:6]
-            backup = path.with_name(
-                f"{path.name}.pre-v2-{stamp}-{suffix}.bak"
-            )
+        if not backup.exists():
+            return backup
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        suffix = uuid.uuid4().hex[:6]
+        return path.with_name(f"{path.name}.pre-v2-{stamp}-{suffix}.bak")
+
+    def _copy_sqlite_database(self, path: Path, backup: Path) -> None:
         source: sqlite3.Connection | None = None
         destination: sqlite3.Connection | None = None
         try:
@@ -491,6 +534,13 @@ class AnalysisStore:
                 destination.close()
             if source is not None:
                 source.close()
+
+    def _backup_before_migration(self) -> Path | None:
+        path = self._backup_source()
+        if path is None:
+            return None
+        backup = self._unique_backup_path(path)
+        self._copy_sqlite_database(path, backup)
         return backup
 
     def _has_any_tables(self) -> bool:
@@ -851,6 +901,28 @@ class AnalysisStore:
             for row in rows
         )
 
+    @staticmethod
+    def _reason_code_filter(
+        reason_codes: tuple[str, ...] | None,
+    ) -> set[str]:
+        if reason_codes is None:
+            return set()
+        return set(reason_codes)
+
+    @staticmethod
+    def _filter_quarantine_rows(
+        rows: tuple[QuarantineRow, ...],
+        *,
+        codes: set[str],
+        source_file: str | None,
+    ) -> list[QuarantineRow]:
+        return [
+            row
+            for row in rows
+            if (not codes or row.reason_code in codes)
+            and (source_file is None or source_file in row.source_path)
+        ]
+
     def query_quarantine(
         self,
         *,
@@ -858,13 +930,10 @@ class AnalysisStore:
         source_file: str | None = None,
     ) -> tuple[QuarantineRow, ...]:
         rows = self.all_quarantine()
-        codes = set(reason_codes or ())
-        filtered = [
-            row
-            for row in rows
-            if (not codes or row.reason_code in codes)
-            and (source_file is None or source_file in row.source_path)
-        ]
+        codes = self._reason_code_filter(reason_codes)
+        filtered = self._filter_quarantine_rows(
+            rows, codes=codes, source_file=source_file
+        )
         return tuple(
             sorted(
                 filtered,

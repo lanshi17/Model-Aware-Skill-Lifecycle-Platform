@@ -19,13 +19,13 @@ from skill_lifecycle.domain.revision import (
     ValidationOutcome,
     promote,
     rollback,
+    version_conflict_reason,
 )
 from skill_lifecycle.domain.types import (
     ContentRef,
     SemVer,
     SkillName,
     validate_semver,
-    version_key,
 )
 from skill_lifecycle.ports import ContentStore, MetadataRegistry
 from skill_lifecycle.spec.bundle import build_skill_definition, parse_skill_bundle
@@ -92,6 +92,7 @@ class SkillService:
         origin: RevisionOrigin = RevisionOrigin.HUMAN,
         dependencies: tuple[SkillName, ...] | None = None,
         provenance: Provenance | None = None,
+        allow_extensions: bool = False,
     ) -> ImportResult:
         """Validate a bundle, commit it, and record a candidate.
 
@@ -99,23 +100,14 @@ class SkillService:
         approval it is promoted in the same step; a failing approval records
         the rejection and leaves the released pointer unchanged.
         """
-        bundle = parse_skill_bundle(files)
+        bundle = parse_skill_bundle(files, allow_extensions=allow_extensions)
         skill = bundle.require_skill()
         definition = build_skill_definition(skill)
         name = definition.name
         validate_semver(version)
         now = self._clock()
 
-        if approval is not None and (
-            approval.asset_kind is not AssetKind.SKILL
-            or approval.asset_name != name
-            or approval.version != version
-        ):
-            raise DecisionMismatchError(
-                f"approval targets {approval.asset_kind.value}/{approval.asset_name}"
-                f"@{approval.version}, not skill/{name}@{version}"
-            )
-
+        _validate_import_approval(approval, name=name, version=version)
         existing = self._registry.get_skill(name)
         release = (
             existing.release
@@ -144,51 +136,24 @@ class SkillService:
         )
 
         frontmatter = skill.document.frontmatter
-        summary = _summary(frontmatter)
-        if existing is not None and existing.release.current is not None:
-            summary = _Summary(
-                description=existing.description,
-                license=existing.license,
-                compatibility=existing.compatibility,
-                metadata=existing.metadata,
-            )
         base_candidates = existing.candidates if existing is not None else ()
-        created_at = existing.created_at if existing is not None else now
-        base_history = existing.provenance_history if existing is not None else ()
-        history = (
-            (*base_history, provenance) if provenance is not None else base_history
+        release_state, candidates, summary, promotion = _import_decision(
+            release=release,
+            candidate=candidate,
+            approval=approval,
+            frontmatter=frontmatter,
+            existing=existing,
+            base_candidates=base_candidates,
         )
-
-        promotion: PromotionResult | None = None
-        if approval is None:
-            candidates = (*base_candidates, candidate)
-            release_state = release
-        else:
-            promotion = promote(release, candidate, approval)
-            release_state = promotion.state
-            if promotion.status is PromotionStatus.PROMOTED:
-                candidates = base_candidates
-                summary = _summary(frontmatter)
-            else:
-                candidates = (*base_candidates, candidate)
-
         record = self._make_record(
             name=name,
             summary=summary,
-            dependencies=(
-                dependencies
-                if dependencies is not None
-                else (existing.dependencies if existing is not None else ())
-            ),
-            provenance=(
-                provenance
-                if provenance is not None
-                else (existing.provenance if existing is not None else None)
-            ),
-            provenance_history=history,
+            dependencies=_record_dependencies(existing, dependencies),
+            provenance=_record_provenance(existing, provenance),
+            provenance_history=_import_history(existing, provenance),
             release=release_state,
             candidates=candidates,
-            created_at=created_at,
+            created_at=_record_created_at(existing, now),
             updated_at=now,
         )
         self._registry.save_skill(record)
@@ -311,27 +276,24 @@ class SkillService:
         existing: SkillRecord | None,
         version: SemVer,
     ) -> None:
-        released = {revision.version for revision in release.history}
-        if version in released:
-            raise SkillConflictError(
-                f"version {version!r} is already released for {release.asset_name!r}"
-            )
-        if existing is not None and any(
-            candidate.version == version for candidate in existing.candidates
-        ):
-            raise SkillConflictError(
-                f"version {version!r} is already pending for {release.asset_name!r}"
-            )
-        if release.history and version_key(version) <= max(
-            version_key(revision.version) for revision in release.history
-        ):
-            raise SkillConflictError(
-                f"version {version!r} must be greater than every released version"
-            )
+        pending_versions = (
+            (candidate.version for candidate in existing.candidates)
+            if existing is not None
+            else ()
+        )
+        reason = version_conflict_reason(
+            release, version, pending_versions=pending_versions
+        )
+        if reason is not None:
+            raise SkillConflictError(reason)
 
     def _frontmatter(self, ref: ContentRef) -> SkillFrontmatter:
         files = self._content.read_revision(ref)
-        return parse_skill_bundle(files).require_skill().document.frontmatter
+        return (
+            parse_skill_bundle(files, allow_extensions=True)
+            .require_skill()
+            .document.frontmatter
+        )
 
     def _make_record(
         self,
@@ -388,3 +350,101 @@ def _asset_files(
         for path, content in files.items()
         if path == prefix or path.startswith(f"{prefix}/")
     }
+
+
+def _validate_import_approval(
+    approval: ApprovalDecision | None,
+    *,
+    name: SkillName,
+    version: SemVer,
+) -> None:
+    if approval is not None and (
+        approval.asset_kind is not AssetKind.SKILL
+        or approval.asset_name != name
+        or approval.version != version
+    ):
+        raise DecisionMismatchError(
+            f"approval targets {approval.asset_kind.value}/{approval.asset_name}"
+            f"@{approval.version}, not skill/{name}@{version}"
+        )
+
+
+def _initial_summary(
+    frontmatter: SkillFrontmatter, existing: SkillRecord | None
+) -> _Summary:
+    if existing is not None and existing.release.current is not None:
+        return _Summary(
+            description=existing.description,
+            license=existing.license,
+            compatibility=existing.compatibility,
+            metadata=existing.metadata,
+        )
+    return _summary(frontmatter)
+
+
+def _import_decision(
+    *,
+    release: ReleaseState,
+    candidate: CandidateRevision,
+    approval: ApprovalDecision | None,
+    frontmatter: SkillFrontmatter,
+    existing: SkillRecord | None,
+    base_candidates: tuple[CandidateRevision, ...],
+) -> tuple[
+    ReleaseState,
+    tuple[CandidateRevision, ...],
+    _Summary,
+    PromotionResult | None,
+]:
+    if approval is None:
+        return (
+            release,
+            (*base_candidates, candidate),
+            _initial_summary(frontmatter, existing),
+            None,
+        )
+    promotion = promote(release, candidate, approval)
+    if promotion.status is PromotionStatus.PROMOTED:
+        return (
+            promotion.state,
+            base_candidates,
+            _summary(frontmatter),
+            promotion,
+        )
+    return (
+        promotion.state,
+        (*base_candidates, candidate),
+        _initial_summary(frontmatter, existing),
+        promotion,
+    )
+
+
+def _import_history(
+    existing: SkillRecord | None, provenance: Provenance | None
+) -> tuple[Provenance, ...]:
+    base_history = existing.provenance_history if existing is not None else ()
+    if provenance is None:
+        return base_history
+    return (*base_history, provenance)
+
+
+def _record_dependencies(
+    existing: SkillRecord | None, dependencies: tuple[SkillName, ...] | None
+) -> tuple[SkillName, ...]:
+    if dependencies is not None:
+        return dependencies
+    return existing.dependencies if existing is not None else ()
+
+
+def _record_provenance(
+    existing: SkillRecord | None, provenance: Provenance | None
+) -> Provenance | None:
+    if provenance is not None:
+        return provenance
+    return existing.provenance if existing is not None else None
+
+
+def _record_created_at(existing: SkillRecord | None, now: datetime) -> datetime:
+    if existing is not None:
+        return existing.created_at
+    return now

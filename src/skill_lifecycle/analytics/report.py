@@ -467,16 +467,10 @@ def build_analysis(
     )
 
 
-def write_report(
-    analysis: AnalysisResult,
+def _write_fact_csvs(
     output_dir: Path,
-    *,
-    seed: int,
-    bootstrap_samples: int,
-    cost_threshold_pct: float,
-    generated_at: str | None = None,
-) -> ReportOutcome:
-    output_dir.mkdir(parents=True, exist_ok=True)
+    analysis: AnalysisResult,
+) -> None:
     _write_csv(
         output_dir / "case-facts.csv",
         _CASE_FACT_COLUMNS,
@@ -497,6 +491,12 @@ def write_report(
         _QUALITY_DECLINE_COLUMNS,
         [_quality_decline_row(row) for row in analysis.quality_declines],
     )
+
+
+def _write_sensitivity_csvs(
+    output_dir: Path,
+    analysis: AnalysisResult,
+) -> None:
     _write_csv(
         output_dir / "sensitivity.csv",
         _SENSITIVITY_COLUMNS,
@@ -507,6 +507,20 @@ def write_report(
         _SENSITIVITY_SUMMARY_COLUMNS,
         [_sensitivity_summary_row(row) for row in analysis.sensitivity_summaries],
     )
+
+
+def _write_core_csvs(
+    output_dir: Path,
+    analysis: AnalysisResult,
+) -> None:
+    _write_fact_csvs(output_dir, analysis)
+    _write_sensitivity_csvs(output_dir, analysis)
+
+
+def _write_lift_csvs(
+    output_dir: Path,
+    analysis: AnalysisResult,
+) -> None:
     _write_csv(
         output_dir / "lift.csv",
         _LIFT_COLUMNS,
@@ -517,6 +531,12 @@ def write_report(
         _PAIR_COLUMNS,
         [_pair_row(pair) for pair in analysis.pairs],
     )
+
+
+def _write_model_comparison_csvs(
+    output_dir: Path,
+    analysis: AnalysisResult,
+) -> None:
     _write_csv(
         output_dir / "model-comparisons.csv",
         _MODEL_COMPARISON_COLUMNS,
@@ -532,6 +552,28 @@ def write_report(
         _COMPARISON_COLUMNS,
         [_comparison_row(item) for item in analysis.comparisons],
     )
+
+
+def _write_comparison_csvs(
+    output_dir: Path,
+    analysis: AnalysisResult,
+) -> None:
+    _write_lift_csvs(output_dir, analysis)
+    _write_model_comparison_csvs(output_dir, analysis)
+
+
+def _write_analysis_csvs(
+    output_dir: Path,
+    analysis: AnalysisResult,
+) -> None:
+    _write_core_csvs(output_dir, analysis)
+    _write_comparison_csvs(output_dir, analysis)
+
+
+def _write_quality_csvs(
+    output_dir: Path,
+    analysis: AnalysisResult,
+) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
     quarantine_records, group_issue_rows = _quarantine_csv_rows(
         analysis.quarantines
     )
@@ -550,20 +592,64 @@ def write_report(
         _QUALITY_COLUMNS,
         _quality_rows(analysis),
     )
+    return quarantine_records, group_issue_rows
 
-    markdown = _render_markdown(
-        analysis,
-        seed=seed,
-        bootstrap_samples=bootstrap_samples,
-        cost_threshold_pct=cost_threshold_pct,
-    )
-    (output_dir / "report.md").write_text(markdown, encoding="utf-8", newline="\n")
 
-    timestamp = generated_at or _utc_timestamp()
-    report_hashes = {
-        name: _sha256_file(output_dir / name) for name in _REPORT_FILES
+def _write_report_csvs(
+    output_dir: Path,
+    analysis: AnalysisResult,
+) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+    _write_analysis_csvs(output_dir, analysis)
+    return _write_quality_csvs(output_dir, analysis)
+
+
+def _manifest_input_totals(analysis: AnalysisResult) -> dict[str, int]:
+    return {
+        "files": len(analysis.source_files),
+        "physical_lines": sum(file.line_count for file in analysis.source_files),
+        "case_records": sum(file.record_count for file in analysis.source_files),
+        "summary_runs": sum(
+            file.summary_run_count for file in analysis.source_files
+        ),
     }
-    manifest = {
+
+
+def _manifest_input_files(analysis: AnalysisResult) -> list[dict[str, object]]:
+    return [
+        {
+            "path": file.relative_path,
+            "sha256": file.content_hash,
+            "kind": file.kind,
+            "line_count": file.line_count,
+            "case_record_count": file.record_count,
+            "summary_run_count": file.summary_run_count,
+        }
+        for file in sorted(
+            analysis.source_files,
+            key=lambda item: (item.relative_path, item.content_hash),
+        )
+    ]
+
+
+def _manifest_batches(analysis: AnalysisResult) -> list[dict[str, object]]:
+    return [
+        {"batch_id": batch.batch_id, "started_at": batch.started_at}
+        for batch in sorted(analysis.batches, key=lambda item: item.batch_id)
+    ]
+
+
+def _report_manifest(
+    analysis: AnalysisResult,
+    *,
+    timestamp: str,
+    seed: int,
+    bootstrap_samples: int,
+    cost_threshold_pct: float,
+    report_hashes: dict[str, str],
+    quarantine_records: list[dict[str, object]],
+    group_issue_rows: list[dict[str, object]],
+) -> dict[str, object]:
+    return {
         "schema_version": 1,
         "analysis_schema_version": analysis.schema_version,
         "generated_at": timestamp,
@@ -603,34 +689,48 @@ def write_report(
             "quarantined_input_records": len(quarantine_records),
             "group_issues": len(group_issue_rows),
         },
-        "input_totals": {
-            "files": len(analysis.source_files),
-            "physical_lines": sum(file.line_count for file in analysis.source_files),
-            "case_records": sum(file.record_count for file in analysis.source_files),
-            "summary_runs": sum(
-                file.summary_run_count for file in analysis.source_files
-            ),
-        },
-        "input_files": [
-            {
-                "path": file.relative_path,
-                "sha256": file.content_hash,
-                "kind": file.kind,
-                "line_count": file.line_count,
-                "case_record_count": file.record_count,
-                "summary_run_count": file.summary_run_count,
-            }
-            for file in sorted(
-                analysis.source_files,
-                key=lambda item: (item.relative_path, item.content_hash),
-            )
-        ],
-        "batches": [
-            {"batch_id": batch.batch_id, "started_at": batch.started_at}
-            for batch in sorted(analysis.batches, key=lambda item: item.batch_id)
-        ],
+        "input_totals": _manifest_input_totals(analysis),
+        "input_files": _manifest_input_files(analysis),
+        "batches": _manifest_batches(analysis),
         "report_files": report_hashes,
     }
+
+
+def write_report(
+    analysis: AnalysisResult,
+    output_dir: Path,
+    *,
+    seed: int,
+    bootstrap_samples: int,
+    cost_threshold_pct: float,
+    generated_at: str | None = None,
+) -> ReportOutcome:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    quarantine_records, group_issue_rows = _write_report_csvs(
+        output_dir, analysis
+    )
+    markdown = _render_markdown(
+        analysis,
+        seed=seed,
+        bootstrap_samples=bootstrap_samples,
+        cost_threshold_pct=cost_threshold_pct,
+    )
+    (output_dir / "report.md").write_text(markdown, encoding="utf-8", newline="\n")
+
+    timestamp = generated_at or _utc_timestamp()
+    report_hashes = {
+        name: _sha256_file(output_dir / name) for name in _REPORT_FILES
+    }
+    manifest = _report_manifest(
+        analysis,
+        timestamp=timestamp,
+        seed=seed,
+        bootstrap_samples=bootstrap_samples,
+        cost_threshold_pct=cost_threshold_pct,
+        report_hashes=report_hashes,
+        quarantine_records=quarantine_records,
+        group_issue_rows=group_issue_rows,
+    )
     (output_dir / "manifest.json").write_text(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
@@ -979,28 +1079,34 @@ def _comparison_row(item: MetricComparison) -> dict[str, object]:
     }
 
 
+def _text_or_empty(value: str | None) -> str:
+    return value or ""
+
+
 def _quarantine_row(item: QuarantineRow) -> dict[str, object]:
     return {
         "category": item.category,
         "reason_code": item.reason_code,
         "reason_codes": item.reason_code,
         "detail": item.detail,
-        "task_set_id": item.task_set_id or "",
-        "evaluator_id": item.evaluator_id or "",
-        "model_id": item.model_id or "",
-        "config": item.config or "",
-        "case_id": item.case_id or "",
+        "task_set_id": _text_or_empty(item.task_set_id),
+        "evaluator_id": _text_or_empty(item.evaluator_id),
+        "model_id": _text_or_empty(item.model_id),
+        "config": _text_or_empty(item.config),
+        "case_id": _text_or_empty(item.case_id),
         "source_file": item.source_path,
         "line_number": item.line_number,
         "record_hash": item.record_hash,
-        "record_json": item.record_json or "",
+        "record_json": _text_or_empty(item.record_json),
     }
 
 
-def _quarantine_csv_rows(
+def _group_quarantine_rows(
     rows: tuple[QuarantineRow, ...],
-) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
-    """Collapse multiple reason codes for one source record into one CSV row."""
+) -> tuple[
+    dict[tuple[str, str, int, str], list[QuarantineRow]],
+    list[QuarantineRow],
+]:
     grouped: dict[tuple[str, str, int, str], list[QuarantineRow]] = {}
     group_issues: list[QuarantineRow] = []
     for item in rows:
@@ -1009,30 +1115,46 @@ def _quarantine_csv_rows(
             continue
         key = (item.category, item.source_path, item.line_number, item.record_hash)
         grouped.setdefault(key, []).append(item)
+    return grouped, group_issues
 
-    records: list[dict[str, object]] = []
-    for items in grouped.values():
-        first = items[0]
-        codes = list(dict.fromkeys(item.reason_code for item in items))
-        row = _quarantine_row(first)
-        row["reason_code"] = codes[0]
-        row["reason_codes"] = ";".join(codes)
-        row["detail"] = (
-            first.detail
-            if len(items) == 1
-            else " | ".join(f"{item.reason_code}: {item.detail}" for item in items)
-        )
-        records.append(row)
-    records.sort(
-        key=lambda row: (
-            str(row["source_file"]),
-            int(str(row["line_number"])),
-            str(row["category"]),
-            str(row["reason_code"]),
-            str(row["record_hash"]),
-        )
+
+def _collapsed_quarantine_row(
+    items: list[QuarantineRow],
+) -> dict[str, object]:
+    first = items[0]
+    codes = list(dict.fromkeys(item.reason_code for item in items))
+    row = _quarantine_row(first)
+    row["reason_code"] = codes[0]
+    row["reason_codes"] = ";".join(codes)
+    row["detail"] = (
+        first.detail
+        if len(items) == 1
+        else " | ".join(f"{item.reason_code}: {item.detail}" for item in items)
+    )
+    return row
+
+
+def _quarantine_record_sort_key(
+    row: dict[str, object],
+) -> tuple[str, int, str, str, str]:
+    return (
+        str(row["source_file"]),
+        int(str(row["line_number"])),
+        str(row["category"]),
+        str(row["reason_code"]),
+        str(row["record_hash"]),
     )
 
+
+def _quarantine_csv_rows(
+    rows: tuple[QuarantineRow, ...],
+) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+    """Collapse multiple reason codes for one source record into one CSV row."""
+    grouped, group_issues = _group_quarantine_rows(rows)
+    records = [
+        _collapsed_quarantine_row(items) for items in grouped.values()
+    ]
+    records.sort(key=_quarantine_record_sort_key)
     issue_rows = [
         _quarantine_row(item)
         for item in _sorted_quarantine(tuple(group_issues))
@@ -1040,76 +1162,84 @@ def _quarantine_csv_rows(
     return records, issue_rows
 
 
-def _quality_rows(analysis: AnalysisResult) -> list[dict[str, object]]:
-    rows: list[dict[str, object]] = []
-    for item in _sorted_quarantine(analysis.quarantines):
-        rows.append(
-            {
-                "report_type": item.category,
-                "reason_code": item.reason_code,
-                "detail": item.detail,
-                "task_set_id": item.task_set_id or "",
-                "evaluator_id": item.evaluator_id or "",
-                "model_id": item.model_id or "",
-                "config": item.config or "",
-                "source_file": item.source_path,
-                "line_number": item.line_number,
-                "group_id": "",
-                "metric": "",
-                "summary_value": "",
-                "recomputed_value": "",
-                "absolute_difference": "",
-                "tolerance": "",
-            }
-        )
-    for mismatch in analysis.mismatches:
-        rows.append(
-            {
-                "report_type": "metric_mismatch",
-                "reason_code": "SUMMARY_METRIC_MISMATCH",
-                "detail": (
-                    f"summary {mismatch.metric} differs from recomputed value "
-                    f"({mismatch.comparison_mode}, tolerance {mismatch.tolerance:g})"
-                ),
-                "task_set_id": mismatch.task_set_id,
-                "evaluator_id": mismatch.evaluator_id,
-                "model_id": mismatch.model_id,
-                "config": mismatch.config,
-                "source_file": mismatch.source_path,
-                "line_number": mismatch.source_line,
-                "group_id": mismatch.group_id or "",
-                "metric": mismatch.metric,
-                "summary_value": _metric_value(
-                    mismatch.metric, mismatch.summary_value
-                ),
-                "recomputed_value": _metric_value(
-                    mismatch.metric, mismatch.recomputed_value
-                ),
-                "absolute_difference": _float(mismatch.absolute_difference, 12),
-                "tolerance": _tolerance_text(mismatch.tolerance),
-            }
-        )
-    return sorted(
-        rows,
-        key=lambda row: (
-            str(row["report_type"]),
-            str(row["source_file"]),
-            int(str(row["line_number"] or 0)),
-            str(row["reason_code"]),
-            str(row["metric"]),
-            str(row["detail"]),
+def _quarantine_quality_row(item: QuarantineRow) -> dict[str, object]:
+    return {
+        "report_type": item.category,
+        "reason_code": item.reason_code,
+        "detail": item.detail,
+        "task_set_id": item.task_set_id or "",
+        "evaluator_id": item.evaluator_id or "",
+        "model_id": item.model_id or "",
+        "config": item.config or "",
+        "source_file": item.source_path,
+        "line_number": item.line_number,
+        "group_id": "",
+        "metric": "",
+        "summary_value": "",
+        "recomputed_value": "",
+        "absolute_difference": "",
+        "tolerance": "",
+    }
+
+
+def _mismatch_quality_row(mismatch: MetricComparison) -> dict[str, object]:
+    return {
+        "report_type": "metric_mismatch",
+        "reason_code": "SUMMARY_METRIC_MISMATCH",
+        "detail": (
+            f"summary {mismatch.metric} differs from recomputed value "
+            f"({mismatch.comparison_mode}, tolerance {mismatch.tolerance:g})"
         ),
+        "task_set_id": mismatch.task_set_id,
+        "evaluator_id": mismatch.evaluator_id,
+        "model_id": mismatch.model_id,
+        "config": mismatch.config,
+        "source_file": mismatch.source_path,
+        "line_number": mismatch.source_line,
+        "group_id": mismatch.group_id or "",
+        "metric": mismatch.metric,
+        "summary_value": _metric_value(
+            mismatch.metric, mismatch.summary_value
+        ),
+        "recomputed_value": _metric_value(
+            mismatch.metric, mismatch.recomputed_value
+        ),
+        "absolute_difference": _float(mismatch.absolute_difference, 12),
+        "tolerance": _tolerance_text(mismatch.tolerance),
+    }
+
+
+def _quality_row_sort_key(
+    row: dict[str, object],
+) -> tuple[str, str, int, str, str, str]:
+    return (
+        str(row["report_type"]),
+        str(row["source_file"]),
+        int(str(row["line_number"] or 0)),
+        str(row["reason_code"]),
+        str(row["metric"]),
+        str(row["detail"]),
     )
 
 
-def _render_markdown(
-    analysis: AnalysisResult,
+def _quality_rows(analysis: AnalysisResult) -> list[dict[str, object]]:
+    rows = [
+        _quarantine_quality_row(item)
+        for item in _sorted_quarantine(analysis.quarantines)
+    ]
+    rows.extend(
+        _mismatch_quality_row(item) for item in analysis.mismatches
+    )
+    return sorted(rows, key=_quality_row_sort_key)
+
+
+def _markdown_header(
     *,
     seed: int,
     bootstrap_samples: int,
     cost_threshold_pct: float,
-) -> str:
-    lines: list[str] = [
+) -> list[str]:
+    return [
         "# Evaluation Upgrade Analysis",
         "",
         "This report is generated from accepted case-level facts. Quarantined or "
@@ -1131,6 +1261,86 @@ def _render_markdown(
         "",
     ]
 
+
+def _interval_matches(lift: LiftRow, mode: str) -> bool:
+    if mode == "above":
+        return lift.ci_excludes_zero == "YES_ABOVE"
+    if mode == "below":
+        return lift.ci_excludes_zero == "YES_BELOW"
+    return lift.ci_excludes_zero not in {"YES_ABOVE", "YES_BELOW"}
+
+
+def _interval_labels(skill_lifts: list[LiftRow], mode: str) -> str:
+    return _or_none(
+        ", ".join(
+            _lift_label(lift)
+            for lift in skill_lifts
+            if _interval_matches(lift, mode)
+        )
+    )
+
+
+def _markdown_interval_summary(skill_lifts: list[LiftRow]) -> list[str]:
+    return [
+        "",
+        "### Intervals relative to zero",
+        "",
+        "- Entirely above zero: " + _interval_labels(skill_lifts, "above"),
+        "- Entirely below zero: " + _interval_labels(skill_lifts, "below"),
+        "- Crossing zero or not computable: "
+        + _interval_labels(skill_lifts, "other"),
+    ]
+
+
+def _has_old_model_regression(lift: LiftRow) -> bool:
+    return (
+        lift.status == "NOT_APPLICABLE_OLD_MODEL"
+        and lift.regression_rate_config is not None
+        and lift.regression_rate_config > 0
+    )
+
+
+def _has_positive_regression_delta(lift: LiftRow) -> bool:
+    return (
+        lift.regression_rate_delta is not None
+        and lift.regression_rate_delta > 0
+    )
+
+
+def _is_risk_lift(lift: LiftRow) -> bool:
+    if lift.safety_violations_config > 0:
+        return True
+    if _has_old_model_regression(lift):
+        return True
+    if _has_positive_regression_delta(lift):
+        return True
+    return "MISSING_BASELINE_TASK_SETS" in lift.risk_flags
+
+
+def _risk_summary_line(lift: LiftRow) -> str:
+    return (
+        f"- {_lift_label(lift)}: safety={lift.safety_violations_config}, "
+        f"regression rate={_na(_float(lift.regression_rate_config, 6))} "
+        f"(baseline {_na(_float(lift.regression_rate_baseline, 6))}), "
+        f"missing baseline task sets="
+        f"{_or_none(_join(lift.missing_baseline_task_sets))}."
+    )
+
+
+def _markdown_risk_summary(analysis: AnalysisResult) -> list[str]:
+    risk_lifts = [lift for lift in analysis.lifts if _is_risk_lift(lift)]
+    lines: list[str] = ["", "### Regression, safety, and baseline risks", ""]
+    if not risk_lifts:
+        lines.append(
+            "No accepted group reports safety violations, regression-rate "
+            "increase, or a missing baseline."
+        )
+    lines.extend(_risk_summary_line(lift) for lift in risk_lifts)
+    return lines
+
+
+def _markdown_conclusions(analysis: AnalysisResult) -> list[str]:
+    lines: list[str] = []
     skill_lifts = [
         lift
         for lift in analysis.lifts
@@ -1141,71 +1351,21 @@ def _render_markdown(
         lines.append("No new-model skill configurations have accepted case facts.")
     for lift in skill_lifts:
         lines.extend(_conclusion_lines(lift))
+    lines.extend(_markdown_interval_summary(skill_lifts))
+    lines.extend(_markdown_risk_summary(analysis))
+    return lines
 
-    lines.extend(["", "### Intervals relative to zero", ""])
-    above = [
-        lift
-        for lift in skill_lifts
-        if lift.ci_excludes_zero == "YES_ABOVE"
-    ]
-    below = [
-        lift
-        for lift in skill_lifts
-        if lift.ci_excludes_zero == "YES_BELOW"
-    ]
-    other = [
-        lift
-        for lift in skill_lifts
-        if lift.ci_excludes_zero not in {"YES_ABOVE", "YES_BELOW"}
-    ]
-    lines.append(
-        "- Entirely above zero: "
-        + (", ".join(_lift_label(lift) for lift in above) or "none")
-    )
-    lines.append(
-        "- Entirely below zero: "
-        + (", ".join(_lift_label(lift) for lift in below) or "none")
-    )
-    lines.append(
-        "- Crossing zero or not computable: "
-        + (", ".join(_lift_label(lift) for lift in other) or "none")
-    )
 
-    risk_lifts = [
-        lift
-        for lift in analysis.lifts
-        if lift.safety_violations_config > 0
-        or (
-            lift.status == "NOT_APPLICABLE_OLD_MODEL"
-            and lift.regression_rate_config is not None
-            and lift.regression_rate_config > 0
-        )
-        or (lift.regression_rate_delta is not None and lift.regression_rate_delta > 0)
-        or "MISSING_BASELINE_TASK_SETS" in lift.risk_flags
+def _markdown_lift_section(analysis: AnalysisResult) -> list[str]:
+    lines: list[str] = [
+        "",
+        "## Lift and cost differences",
+        "",
+        "Point estimates are equal-weight means of paired task-set differences. "
+        "`n config/baseline` counts accepted cases in the clusters used for the "
+        "point estimate; `sample_detail` in `lift.csv` gives every task-set split.",
+        "",
     ]
-    lines.extend(["", "### Regression, safety, and baseline risks", ""])
-    if not risk_lifts:
-        lines.append("No accepted group reports safety violations, regression-rate "
-                     "increase, or a missing baseline.")
-    for lift in risk_lifts:
-        lines.append(
-            f"- {_lift_label(lift)}: safety={lift.safety_violations_config}, "
-            f"regression rate={_na(_float(lift.regression_rate_config, 6))} "
-            f"(baseline {_na(_float(lift.regression_rate_baseline, 6))}), "
-            f"missing baseline task sets={_join(lift.missing_baseline_task_sets) or 'none'}."
-        )
-
-    lines.extend(
-        [
-            "",
-            "## Lift and cost differences",
-            "",
-            "Point estimates are equal-weight means of paired task-set differences. "
-            "`n config/baseline` counts accepted cases in the clusters used for the "
-            "point estimate; `sample_detail` in `lift.csv` gives every task-set split.",
-            "",
-        ]
-    )
     lift_headers = (
         "model",
         "config",
@@ -1259,25 +1419,26 @@ def _render_markdown(
             )
         )
     lines.extend(_markdown_table(lift_headers, lift_rows))
+    return lines
 
-    lines.extend(
-        [
-            "",
-            "## Cross-model comparisons",
-            "",
-            "For every unordered model pair at the same task set and config, "
-            "delta is **model_a - model_b**. Quality and p95 point estimates "
-            "and intervals use equal-weight means of paired task-set "
-            "differences; cost per success uses pooled cost divided by pooled "
-            "successful cases, and its bootstrap resamples task-set cost and "
-            "success totals. Fewer than two task sets means point-only with "
-            "all intervals marked not computable. Raw same-config differences "
-            "remain available when a no-skill baseline is missing; "
-            "**baseline-adjusted lift/change fields are blank and marked "
-            "`MISSING_BASELINE` rather than zero**.",
-            "",
-        ]
-    )
+
+def _markdown_model_section(analysis: AnalysisResult) -> list[str]:
+    lines: list[str] = [
+        "",
+        "## Cross-model comparisons",
+        "",
+        "For every unordered model pair at the same task set and config, "
+        "delta is **model_a - model_b**. Quality and p95 point estimates "
+        "and intervals use equal-weight means of paired task-set "
+        "differences; cost per success uses pooled cost divided by pooled "
+        "successful cases, and its bootstrap resamples task-set cost and "
+        "success totals. Fewer than two task sets means point-only with "
+        "all intervals marked not computable. Raw same-config differences "
+        "remain available when a no-skill baseline is missing; "
+        "**baseline-adjusted lift/change fields are blank and marked "
+        "`MISSING_BASELINE` rather than zero**.",
+        "",
+    ]
     if not analysis.model_comparisons:
         lines.append("No task set/config has two models to compare.")
     for model_row in analysis.model_comparisons:
@@ -1322,17 +1483,18 @@ def _render_markdown(
         )
     lines.extend(["", "### Pairwise table", ""])
     lines.extend(_markdown_table(model_headers, model_rows))
+    return lines
 
-    lines.extend(
-        [
-            "",
-            "## Recomputed group metrics",
-            "",
-            "Each `group_id` joins to `group-metrics.csv`, whose `fact_ids` and "
-            "`fact_refs` columns identify the exact case-fact rows.",
-            "",
-        ]
-    )
+
+def _markdown_group_section(analysis: AnalysisResult) -> list[str]:
+    lines: list[str] = [
+        "",
+        "## Recomputed group metrics",
+        "",
+        "Each `group_id` joins to `group-metrics.csv`, whose `fact_ids` and "
+        "`fact_refs` columns identify the exact case-fact rows.",
+        "",
+    ]
     group_headers = (
         "group_id",
         "task set",
@@ -1375,8 +1537,83 @@ def _render_markdown(
         for group in analysis.groups
     ]
     lines.extend(_markdown_table(group_headers, group_rows))
+    return lines
 
-    lines.extend(["", "## Task-set drill-down", ""])
+
+def _task_set_rows(analysis: AnalysisResult) -> list[tuple[str, ...]]:
+    return [
+        (
+            row.task_set_id,
+            row.config,
+            row.model_ids,
+            str(row.n_cases),
+            _float(row.quality_mean, 6),
+            _float(row.success_rate, 6),
+            _float(row.cost_total, 6),
+            f"{row.latency_p50_ms}/{row.latency_p95_ms}",
+            str(row.tool_calls_total),
+            str(row.human_interventions_total),
+            str(row.regressions),
+            str(row.safety_violations),
+        )
+        for row in analysis.task_set_metrics
+    ]
+
+
+def _declines_by_task(
+    analysis: AnalysisResult,
+) -> dict[str, list[QualityDecline]]:
+    declines_by_task: dict[str, list[QualityDecline]] = {}
+    for decline in analysis.quality_declines:
+        declines_by_task.setdefault(decline.task_set_id, []).append(decline)
+    return declines_by_task
+
+
+def _task_set_decline_lines(
+    task_set: str, items: list[QualityDecline]
+) -> list[str]:
+    lines = [f"#### {task_set}", ""]
+    declined = sorted(
+        items,
+        key=lambda item: (
+            item.quality_delta,
+            item.model_id,
+            item.config,
+            item.case_id,
+        ),
+    )[:5]
+    if not declined:
+        lines.append("No negative same-case quality decline with a baseline match.")
+        lines.append("")
+        return lines
+    decline_headers = (
+        "rank",
+        "model",
+        "config",
+        "case_id",
+        "quality",
+        "baseline",
+        "delta",
+    )
+    decline_rows = [
+        (
+            str(rank),
+            item.model_id,
+            item.config,
+            item.case_id,
+            _float(item.quality, 6),
+            _float(item.baseline_quality, 6),
+            _signed(item.quality_delta, 6),
+        )
+        for rank, item in enumerate(declined, start=1)
+    ]
+    lines.extend(_markdown_table(decline_headers, decline_rows))
+    lines.append("")
+    return lines
+
+
+def _markdown_task_set_section(analysis: AnalysisResult) -> list[str]:
+    lines: list[str] = ["", "## Task-set drill-down", ""]
     lines.append(
         "This table pools all models at `task_set × config`; `model_ids` and "
         "`group_ids` preserve the model-specific scope. Percentiles are "
@@ -1397,25 +1634,7 @@ def _render_markdown(
         "regressions",
         "safety",
     )
-    task_set_rows = [
-        (
-            row.task_set_id,
-            row.config,
-            row.model_ids,
-            str(row.n_cases),
-            _float(row.quality_mean, 6),
-            _float(row.success_rate, 6),
-            _float(row.cost_total, 6),
-            f"{row.latency_p50_ms}/{row.latency_p95_ms}",
-            str(row.tool_calls_total),
-            str(row.human_interventions_total),
-            str(row.regressions),
-            str(row.safety_violations),
-        )
-        for row in analysis.task_set_metrics
-    ]
-    lines.extend(_markdown_table(task_set_headers, task_set_rows))
-
+    lines.extend(_markdown_table(task_set_headers, _task_set_rows(analysis)))
     lines.extend(["", "### Top quality declines within each task set", ""])
     lines.append(
         "Each case is compared with the same model/task-set/case_id no-skill "
@@ -1426,85 +1645,82 @@ def _render_markdown(
         "assigned a zero delta."
     )
     lines.append("")
-    declines_by_task: dict[str, list[QualityDecline]] = {}
-    for decline in analysis.quality_declines:
-        declines_by_task.setdefault(decline.task_set_id, []).append(decline)
+    declines_by_task = _declines_by_task(analysis)
     for task_set in sorted({row.task_set_id for row in analysis.task_set_metrics}):
-        lines.append(f"#### {task_set}")
-        lines.append("")
-        declined = sorted(
-            declines_by_task.get(task_set, []),
-            key=lambda item: (item.quality_delta, item.model_id, item.config, item.case_id),
-        )[:5]
-        if not declined:
-            lines.append("No negative same-case quality decline with a baseline match.")
-            lines.append("")
-            continue
-        decline_headers = ("rank", "model", "config", "case_id", "quality", "baseline", "delta")
-        decline_rows = [
-            (
-                str(rank),
-                item.model_id,
-                item.config,
-                item.case_id,
-                _float(item.quality, 6),
-                _float(item.baseline_quality, 6),
-                _signed(item.quality_delta, 6),
+        lines.extend(
+            _task_set_decline_lines(
+                task_set, declines_by_task.get(task_set, [])
             )
-            for rank, item in enumerate(declined, start=1)
-        ]
-        lines.extend(_markdown_table(decline_headers, decline_rows))
-        lines.append("")
+        )
+    return lines
 
-    lines.extend(["", "## Leave-one-task-set-out sensitivity", ""])
+
+def _changed_sensitivity_summaries(
+    analysis: AnalysisResult,
+) -> list[SensitivitySummary]:
+    return [
+        row
+        for row in analysis.sensitivity_summaries
+        if row.stable is False
+        and row.status in {"COMPUTED", "TARGET_REMOVED"}
+    ]
+
+
+def _sensitivity_changed_table(
+    changed: list[SensitivitySummary],
+) -> list[str]:
+    sensitivity_headers = (
+        "type",
+        "target",
+        "label",
+        "changed omissions",
+        "full conclusion",
+    )
+    sensitivity_rows = [
+        (
+            row.analysis_type,
+            row.target_id,
+            row.label,
+            ";".join(row.changed_task_sets),
+            row.full_conclusion,
+        )
+        for row in changed
+    ]
+    return _markdown_table(sensitivity_headers, sensitivity_rows)
+
+
+def _markdown_sensitivity_section(analysis: AnalysisResult) -> list[str]:
+    lines: list[str] = ["", "## Leave-one-task-set-out sensitivity", ""]
     if analysis.sensitivity_status == _SENSITIVITY_NA:
         lines.append(
             "**NOT APPLICABLE: fewer than 3 task sets.** No omission or "
             "pseudo-interval was computed. `sensitivity-summary.csv` marks "
             "each lift/model comparison as not applicable."
         )
-    else:
-        changed = [
-            row
-            for row in analysis.sensitivity_summaries
-            if row.stable is False and row.status in {"COMPUTED", "TARGET_REMOVED"}
-        ]
+        return lines
+    changed = _changed_sensitivity_summaries(analysis)
+    lines.append(
+        f"Recomputed lift and cross-model conclusions after omitting "
+        f"each task set using "
+        f"{analysis.sensitivity_samples} bootstrap replicates per "
+        f"omission. Targets with fewer than three task sets are marked "
+        f"not applicable. Full per-omission values are in "
+        f"`sensitivity.csv`."
+    )
+    lines.append("")
+    if not changed:
         lines.append(
-            f"Recomputed lift and cross-model conclusions after omitting "
-            f"each task set using "
-            f"{analysis.sensitivity_samples} bootstrap replicates per "
-            f"omission. Targets with fewer than three task sets are marked "
-            f"not applicable. Full per-omission values are in "
-            f"`sensitivity.csv`."
+            "No lift decision or cross-model quality/cost/p95 "
+            "significance classification changed under a single-task-set "
+            "omission for targets with at least three task sets."
         )
-        lines.append("")
-        if not changed:
-            lines.append(
-                "No lift decision or cross-model quality/cost/p95 "
-                "significance classification changed under a single-task-set "
-                "omission for targets with at least three task sets."
-            )
-        else:
-            sensitivity_headers = (
-                "type",
-                "target",
-                "label",
-                "changed omissions",
-                "full conclusion",
-            )
-            sensitivity_rows = [
-                (
-                    row.analysis_type,
-                    row.target_id,
-                    row.label,
-                    ";".join(row.changed_task_sets),
-                    row.full_conclusion,
-                )
-                for row in changed
-            ]
-            lines.extend(_markdown_table(sensitivity_headers, sensitivity_rows))
+    else:
+        lines.extend(_sensitivity_changed_table(changed))
+    return lines
 
-    lines.extend(["", "## Summary metric reconciliation", ""])
+
+def _markdown_reconciliation_section(analysis: AnalysisResult) -> list[str]:
+    lines: list[str] = ["", "## Summary metric reconciliation", ""]
     mismatch_word = "mismatch" if len(analysis.mismatches) == 1 else "mismatches"
     lines.append(
         f"Compared {len(analysis.summaries)} summary runs across "
@@ -1552,12 +1768,54 @@ def _render_markdown(
         lines.extend(_markdown_table(mismatch_headers, mismatch_rows))
     else:
         lines.append("No summary mismatch was detected for the available comparisons.")
+    return lines
 
-    lines.extend(["", "## Data quality and quarantine", ""])
-    category_counts = Counter(item.category for item in analysis.quarantines)
+
+def _quality_reason_rows(
+    quarantines: tuple[QuarantineRow, ...],
+) -> list[tuple[str, ...]]:
     reason_counts = Counter(
-        (item.category, item.reason_code) for item in analysis.quarantines
+        (item.category, item.reason_code) for item in quarantines
     )
+    rows: list[tuple[str, ...]] = []
+    for (category, code), count in sorted(reason_counts.items()):
+        example = next(
+            item
+            for item in quarantines
+            if item.category == category and item.reason_code == code
+        )
+        rows.append(
+            (
+                category,
+                code,
+                str(count),
+                f"{example.source_path}:{example.line_number}",
+            )
+        )
+    return rows
+
+
+def _quality_group_issue_rows(
+    quarantines: tuple[QuarantineRow, ...],
+) -> list[tuple[str, ...]]:
+    return [
+        (
+            item.reason_code,
+            _text_or_empty(item.task_set_id),
+            _text_or_empty(item.evaluator_id),
+            _text_or_empty(item.model_id),
+            _text_or_empty(item.config),
+            item.detail,
+            f"{item.source_path}:{item.line_number}",
+        )
+        for item in quarantines
+        if item.category == "group_issue"
+    ]
+
+
+def _markdown_quality_section(analysis: AnalysisResult) -> list[str]:
+    lines: list[str] = ["", "## Data quality and quarantine", ""]
+    category_counts = Counter(item.category for item in analysis.quarantines)
     lines.append(
         f"Accepted facts: **{len(analysis.facts)}**; summary runs: "
         f"**{len(analysis.summaries)}**; quarantine issue rows: "
@@ -1569,84 +1827,91 @@ def _render_markdown(
         "reason codes; `group-issues.csv` has current group-level findings."
     )
     lines.append("")
-    if reason_counts:
-        reason_headers = ("category", "reason_code", "rows", "example source")
-        reason_rows: list[tuple[str, ...]] = []
-        for (category, code), count in sorted(reason_counts.items()):
-            example = next(
-                item
-                for item in analysis.quarantines
-                if item.category == category and item.reason_code == code
+    reason_rows = _quality_reason_rows(analysis.quarantines)
+    if reason_rows:
+        lines.extend(
+            _markdown_table(
+                ("category", "reason_code", "rows", "example source"),
+                reason_rows,
             )
-            reason_rows.append(
-                (
-                    category,
-                    code,
-                    str(count),
-                    f"{example.source_path}:{example.line_number}",
-                )
-            )
-        lines.extend(_markdown_table(reason_headers, reason_rows))
+        )
     else:
         lines.append("No quarantine or group-quality issues were recorded.")
 
-    group_issues = [
-        item for item in analysis.quarantines if item.category == "group_issue"
-    ]
-    if group_issues:
+    issue_rows = _quality_group_issue_rows(analysis.quarantines)
+    if issue_rows:
         lines.extend(["", "### Missing baselines and incomplete configurations", ""])
-        issue_headers = (
-            "reason",
-            "task set",
-            "evaluator",
-            "model",
-            "config",
-            "detail",
-            "source",
-        )
-        issue_rows = [
-            (
-                item.reason_code,
-                item.task_set_id or "",
-                item.evaluator_id or "",
-                item.model_id or "",
-                item.config or "",
-                item.detail,
-                f"{item.source_path}:{item.line_number}",
+        lines.extend(
+            _markdown_table(
+                (
+                    "reason",
+                    "task set",
+                    "evaluator",
+                    "model",
+                    "config",
+                    "detail",
+                    "source",
+                ),
+                issue_rows,
             )
-            for item in group_issues
-        ]
-        lines.extend(_markdown_table(issue_headers, issue_rows))
+        )
+    return lines
 
-    lines.extend(
-        [
-            "",
-            "## Traceability and reproducibility",
-            "",
-            "- `case-facts.csv` contains every accepted fact, its source file/line, "
-            "payload hash, and source-content hash.",
-            "- `group-metrics.csv` maps each `group_id` to `fact_ids` and `fact_refs`.",
-            "- `lift-by-task-set.csv` contains every `pair_id` and both group IDs; "
-            "the overall point estimate is the unweighted mean of its `quality_lift`, "
-            "`success_delta`, and `cost_per_case_delta` values for the relevant "
-            "model/config.",
-            "- `lift.csv` lists the exact `pair_ids`, `config_group_ids`, and "
-            "`baseline_group_ids` behind each overall row and reports sample sizes.",
-            "- `model-comparison-by-task-set.csv` contains one `mpair` per "
-            "task set/model pair with both group IDs and optional baseline "
-            "IDs; `model-comparisons.csv` lists all `pair_ids` and group IDs "
-            "behind each overall pairwise interval.",
-            "- `quarantine.csv` preserves all reason codes, source file, line "
-            "number, record hash, and raw record, one row per isolated record; "
-            "`group-issues.csv` lists missing baselines and incomplete "
-            "comparisons, and `quality-report.csv` additionally lists "
-            "summary-metric mismatches.",
-            "- `manifest.json` records input SHA-256 hashes, row/line counts, seed, "
-            "bootstrap settings, tolerances, and report-file hashes. Only its "
-            "`generated_at` and `batches` are expected to vary between runs.",
-            "",
-        ]
+
+def _markdown_traceability_section() -> list[str]:
+    return [
+        "",
+        "## Traceability and reproducibility",
+        "",
+        "- `case-facts.csv` contains every accepted fact, its source file/line, "
+        "payload hash, and source-content hash.",
+        "- `group-metrics.csv` maps each `group_id` to `fact_ids` and `fact_refs`.",
+        "- `lift-by-task-set.csv` contains every `pair_id` and both group IDs; "
+        "the overall point estimate is the unweighted mean of its `quality_lift`, "
+        "`success_delta`, and `cost_per_case_delta` values for the relevant "
+        "model/config.",
+        "- `lift.csv` lists the exact `pair_ids`, `config_group_ids`, and "
+        "`baseline_group_ids` behind each overall row and reports sample sizes.",
+        "- `model-comparison-by-task-set.csv` contains one `mpair` per "
+        "task set/model pair with both group IDs and optional baseline "
+        "IDs; `model-comparisons.csv` lists all `pair_ids` and group IDs "
+        "behind each overall pairwise interval.",
+        "- `quarantine.csv` preserves all reason codes, source file, line "
+        "number, record hash, and raw record, one row per isolated record; "
+        "`group-issues.csv` lists missing baselines and incomplete "
+        "comparisons, and `quality-report.csv` additionally lists "
+        "summary-metric mismatches.",
+        "- `manifest.json` records input SHA-256 hashes, row/line counts, seed, "
+        "bootstrap settings, tolerances, and report-file hashes. Only its "
+        "`generated_at` and `batches` are expected to vary between runs.",
+        "",
+    ]
+
+
+def _render_markdown(
+    analysis: AnalysisResult,
+    *,
+    seed: int,
+    bootstrap_samples: int,
+    cost_threshold_pct: float,
+) -> str:
+    lines = _markdown_header(
+        seed=seed,
+        bootstrap_samples=bootstrap_samples,
+        cost_threshold_pct=cost_threshold_pct,
     )
+    for section in (
+        _markdown_conclusions(analysis),
+        _markdown_lift_section(analysis),
+        _markdown_model_section(analysis),
+        _markdown_group_section(analysis),
+        _markdown_task_set_section(analysis),
+        _markdown_sensitivity_section(analysis),
+        _markdown_reconciliation_section(analysis),
+        _markdown_quality_section(analysis),
+        _markdown_traceability_section(),
+    ):
+        lines.extend(section)
     return "\n".join(lines)
 
 
@@ -1686,24 +1951,35 @@ def _model_conclusion_lines(row: ModelComparisonRow) -> list[str]:
     ]
 
 
+def _or_none(value: str) -> str:
+    return value if value else "none"
+
+
+def _missing_lift_conclusion(lift: LiftRow, label: str) -> list[str]:
+    return [
+        f"- {label} (`{lift.lift_id}`): **{lift.decision}**; no paired point "
+        f"estimate. status={lift.status}; n_config={lift.n_config}, "
+        f"n_baseline={lift.n_baseline}; missing baseline task sets="
+        f"{_or_none(_join(lift.missing_baseline_task_sets))}; missing config "
+        f"task sets={_or_none(_join(lift.missing_config_task_sets))}."
+    ]
+
+
+def _quality_interval_text(lift: LiftRow) -> str:
+    if lift.quality_ci_low is None or lift.quality_ci_high is None:
+        return "not computable (fewer than 2 paired task sets)"
+    return (
+        f"[{_signed(lift.quality_ci_low, 6)}, "
+        f"{_signed(lift.quality_ci_high, 6)}]"
+    )
+
+
 def _conclusion_lines(lift: LiftRow) -> list[str]:
     label = _lift_label(lift)
     if lift.quality_lift is None:
-        return [
-            f"- {label} (`{lift.lift_id}`): **{lift.decision}**; no paired point "
-            f"estimate. status={lift.status}; n_config={lift.n_config}, "
-            f"n_baseline={lift.n_baseline}; missing baseline task sets="
-            f"{_join(lift.missing_baseline_task_sets) or 'none'}; missing config "
-            f"task sets={_join(lift.missing_config_task_sets) or 'none'}."
-        ]
-    if lift.quality_ci_low is not None and lift.quality_ci_high is not None:
-        interval = (
-            f"[{_signed(lift.quality_ci_low, 6)}, "
-            f"{_signed(lift.quality_ci_high, 6)}]"
-        )
-    else:
-        interval = "not computable (fewer than 2 paired task sets)"
-    risks = _join(lift.risk_flags) or "none"
+        return _missing_lift_conclusion(lift, label)
+    interval = _quality_interval_text(lift)
+    risks = _or_none(_join(lift.risk_flags))
     return [
         f"- {label} (`{lift.lift_id}`): **{lift.decision}**; quality lift "
         f"{_signed(lift.quality_lift, 6)} (95% CI {interval}; "
@@ -1717,7 +1993,7 @@ def _conclusion_lines(lift: LiftRow) -> list[str]:
         f"{_na(_float(lift.regression_rate_baseline, 6))}; safety "
         f"{lift.safety_violations_config} vs {lift.safety_violations_baseline}; "
         f"sample n={lift.n_config}/{lift.n_baseline} across "
-        f"{len(lift.task_sets)} task sets ({lift.sample_detail or 'none'}); "
+        f"{len(lift.task_sets)} task sets ({_or_none(lift.sample_detail)}); "
         f"risks: {risks}."
     ]
 
@@ -1726,17 +2002,29 @@ def _lift_label(lift: LiftRow) -> str:
     return f"{lift.model_id}/{lift.config}"
 
 
-def _markdown_table(
-    headers: tuple[str, ...], rows: Sequence[Sequence[str]]
-) -> list[str]:
-    lines = [
+def _markdown_header_lines(headers: tuple[str, ...]) -> list[str]:
+    return [
         "| " + " | ".join(headers) + " |",
         "| " + " | ".join("---" for _ in headers) + " |",
     ]
+
+
+def _markdown_row_line(row: Sequence[str]) -> str:
+    return "| " + " | ".join(_md_cell(value) for value in row) + " |"
+
+
+def _markdown_empty_row(headers: tuple[str, ...]) -> str:
+    return "| " + " | ".join("" for _ in headers) + " |"
+
+
+def _markdown_table(
+    headers: tuple[str, ...], rows: Sequence[Sequence[str]]
+) -> list[str]:
+    lines = _markdown_header_lines(headers)
     for row in rows:
-        lines.append("| " + " | ".join(_md_cell(value) for value in row) + " |")
+        lines.append(_markdown_row_line(row))
     if not rows:
-        lines.append("| " + " | ".join("" for _ in headers) + " |")
+        lines.append(_markdown_empty_row(headers))
     return lines
 
 

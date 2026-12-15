@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from skill_lifecycle.execution.models import (
@@ -11,6 +13,7 @@ from skill_lifecycle.execution.models import (
     TaskSet,
 )
 from skill_lifecycle.execution.replay import aggregate, replay
+from skill_lifecycle.storage.traces import DirectoryTraceStore
 
 
 class FakeHarness:
@@ -36,6 +39,7 @@ def _outcome(
     regression: bool = False,
     safety: bool = False,
     trace: str | None = None,
+    trace_payload: dict[str, object] | None = None,
 ) -> HarnessOutcome:
     return HarnessOutcome(
         success=success,
@@ -47,6 +51,7 @@ def _outcome(
         regression=regression,
         safety_violation=safety,
         trace_ref=trace,
+        trace_payload=trace_payload,
     )
 
 
@@ -119,3 +124,36 @@ def test_replay_passes_task_context_and_collects_traces() -> None:
 def test_empty_run_is_rejected() -> None:
     with pytest.raises(ValueError, match="empty run"):
         aggregate([])
+
+
+def test_replay_persists_trace_payloads_when_store_is_configured(
+    tmp_path: Path,
+) -> None:
+    store = DirectoryTraceStore(tmp_path / "traces")
+    harness = FakeHarness(
+        [
+            _outcome(
+                0.9,
+                success=True,
+                latency_ms=10,
+                trace="trace/c1",
+                trace_payload={"case": "c1"},
+            ),
+            _outcome(0.7, success=True, latency_ms=20),
+            _outcome(0.8, success=True, latency_ms=30, trace="trace/c3"),
+            _outcome(0.6, success=True, latency_ms=40),
+        ]
+    )
+
+    result = replay(
+        harness,
+        _task_set(),
+        model_id="claude-next",
+        instructions="Core rules.",
+        trace_store=store,
+    )
+
+    assert result.trace_refs == ("trace/c1", "trace/c3")
+    assert result.persisted_traces == ("trace/c1",)
+    assert store.load("trace/c1") == {"case": "c1"}
+    assert store.load("trace/c3") is None

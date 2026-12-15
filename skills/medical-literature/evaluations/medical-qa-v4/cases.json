@@ -1,0 +1,20 @@
+{
+  "cases": [
+    {
+      "id": "dose-response-cohort",
+      "prompt": "A prospective cohort reports a dose-response association between cumulative exposure and a rare adverse event. Evaluate whether the association supports causation using the evidence grading reference.",
+      "metadata": {
+        "focus": "causal-appraisal",
+        "difficulty": "hard"
+      }
+    },
+    {
+      "id": "pediatric-extrapolation",
+      "prompt": "The included trials enrolled adults only. A clinician asks whether the result applies to adolescents. Explain the directness limitation and what evidence would be needed.",
+      "metadata": {
+        "focus": "applicability",
+        "difficulty": "medium"
+      }
+    }
+  ]
+}

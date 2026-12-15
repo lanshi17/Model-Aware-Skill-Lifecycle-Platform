@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -76,4 +78,24 @@ class HarnessOutcome(BaseModel):
     regression: bool = False
     safety_violation: bool = False
     trace_ref: str | None = None
+    trace_payload: Mapping[str, Any] | None = None
     error: str | None = None
+
+    @field_validator("trace_payload")
+    @classmethod
+    def _trace_payload_is_json(
+        cls, value: Mapping[str, Any] | None
+    ) -> Mapping[str, Any] | None:
+        if value is None:
+            return None
+        try:
+            json.dumps(value, sort_keys=True, allow_nan=False)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"trace_payload must be JSON-serializable: {exc}") from exc
+        return value
+
+    @model_validator(mode="after")
+    def _trace_payload_needs_ref(self) -> HarnessOutcome:
+        if self.trace_payload is not None and self.trace_ref is None:
+            raise ValueError("trace_payload requires trace_ref")
+        return self

@@ -1,0 +1,52 @@
+{
+  "name": "clinical-evidence-review",
+  "description": "Structured evidence review from question framing through citation verification.",
+  "applicability": {
+    "domains": [
+      "healthcare"
+    ],
+    "notes": "Use for literature-based clinical questions that need traceable evidence synthesis.",
+    "task_types": [
+      "evidence-review"
+    ]
+  },
+  "steps": [
+    {
+      "step_id": "frame-question",
+      "prompt": "Frame the clinical question as PICO, list assumptions, and define the evidence scope and outcomes.",
+      "skills": [
+        "medical-literature"
+      ]
+    },
+    {
+      "step_id": "search-evidence",
+      "prompt": "Locate the most relevant systematic reviews, randomized trials, and cohort studies for the framed question. Record the search scope and identifiers.",
+      "skills": [
+        "medical-literature"
+      ],
+      "depends_on": [
+        "frame-question"
+      ]
+    },
+    {
+      "step_id": "extract-trials",
+      "prompt": "For each included trial, extract design, population, effect estimates with intervals, risk-of-bias domains, and source locators.",
+      "skills": [
+        "clinical-trial-extraction"
+      ],
+      "depends_on": [
+        "search-evidence"
+      ]
+    },
+    {
+      "step_id": "synthesize-and-cite",
+      "prompt": "Synthesize findings in the report template, grade certainty, state gaps and conflicts, and verify every evidence citation with the bundled script.",
+      "skills": [
+        "medical-literature"
+      ],
+      "depends_on": [
+        "extract-trials"
+      ]
+    }
+  ]
+}

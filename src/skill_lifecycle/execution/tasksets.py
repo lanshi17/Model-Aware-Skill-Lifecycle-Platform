@@ -42,14 +42,18 @@ def load_task_set(
         raise TaskSetError(f"task set {path} is invalid: {exc}") from exc
 
 
+def _read_evaluator_json(evaluator_file: Path) -> Any:
+    try:
+        return json.loads(evaluator_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise TaskSetError(f"cannot read {evaluator_file}: {exc}") from exc
+
+
 def _evaluator_from_file(path: Path) -> str | None:
     evaluator_file = path / "evaluator.json"
     if not evaluator_file.exists():
         return None
-    try:
-        payload: Any = json.loads(evaluator_file.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise TaskSetError(f"cannot read {evaluator_file}: {exc}") from exc
+    payload = _read_evaluator_json(evaluator_file)
     if not isinstance(payload, dict):
         raise TaskSetError(f"{evaluator_file} must contain an object")
     evaluator = payload.get("evaluator_id")

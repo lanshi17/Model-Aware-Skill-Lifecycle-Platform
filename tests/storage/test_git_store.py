@@ -128,6 +128,28 @@ def test_duplicate_version_is_rejected_before_writing(tmp_path: Path) -> None:
     assert store.list_versions(AssetKind.SKILL, _NAME) == ("1.0.0",)
 
 
+def test_removed_files_do_not_survive_in_next_revision(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    first = store.commit_revision(
+        asset_kind=AssetKind.SKILL,
+        asset_name=_NAME,
+        version="1.0.0",
+        files=_files(),
+        message="v1",
+    )
+    second = store.commit_revision(
+        asset_kind=AssetKind.SKILL,
+        asset_name=_NAME,
+        version="1.1.0",
+        files={f"skills/{_NAME}/SKILL.md": "Body v2.\n"},
+        message="v2",
+    )
+
+    assert f"skills/{_NAME}/references/PROTOCOL.md" in store.read_revision(first)
+    assert set(store.read_revision(second)) == {f"skills/{_NAME}/SKILL.md"}
+    assert not (store.repo_path / "skills" / _NAME / "references" / "PROTOCOL.md").exists()
+
+
 def test_unchanged_content_is_not_committed(tmp_path: Path) -> None:
     store = _store(tmp_path)
     _commit(store, "1.0.0")

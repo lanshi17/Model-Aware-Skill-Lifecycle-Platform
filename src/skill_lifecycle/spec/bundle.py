@@ -59,9 +59,9 @@ class SkillBundleResult:
         return self.skill
 
 
-def parse_skill_bundle(files: SkillFiles) -> SkillBundleResult:
-    """Validate one skill bundle rooted at skills/<name>/."""
-    issues: list[ValidationIssue] = []
+def _single_skill_root(
+    files: SkillFiles, issues: list[ValidationIssue]
+) -> str | None:
     roots = sorted(_skill_roots(files))
     if not roots:
         stray = sorted(
@@ -71,7 +71,7 @@ def parse_skill_bundle(files: SkillFiles) -> SkillBundleResult:
         if stray:
             message += f"; found {', '.join(stray)}"
         issues.append(_error(IssueCode.MISSING_SKILL_MD, message, "skills"))
-        return _result(issues, None)
+        return None
     if len(roots) > 1:
         issues.append(
             _error(
@@ -80,24 +80,39 @@ def parse_skill_bundle(files: SkillFiles) -> SkillBundleResult:
                 "skills",
             )
         )
-        return _result(issues, None)
+        return None
+    return roots[0]
 
-    directory_name = roots[0]
-    root = f"skills/{directory_name}"
+
+def _validate_skill_directory(
+    directory_name: str,
+    root: str,
+    issues: list[ValidationIssue],
+) -> bool:
     try:
         validate_skill_name(directory_name)
     except ValueError as exc:
         issues.append(_error(IssueCode.INVALID_SKILL_DIRECTORY, str(exc), root))
-        return _result(issues, None)
+        return False
+    return True
 
-    skill_md_path = f"{root}/SKILL.md"
+
+def _parse_bundle_document(
+    files: SkillFiles,
+    skill_md_path: str,
+    issues: list[ValidationIssue],
+    *,
+    allow_extensions: bool,
+) -> SkillDocument | None:
     try:
-        document = parse_skill_markdown(
-            _read_text(files, skill_md_path), path=skill_md_path
+        return parse_skill_markdown(
+            _read_text(files, skill_md_path),
+            path=skill_md_path,
+            allow_extensions=allow_extensions,
         )
     except FrontmatterError as exc:
         issues.append(_error(exc.code, str(exc), skill_md_path))
-        return _result(issues, None)
+        return None
     except ValidationError as exc:
         issues.append(
             _error(
@@ -106,8 +121,15 @@ def parse_skill_bundle(files: SkillFiles) -> SkillBundleResult:
                 skill_md_path,
             )
         )
-        return _result(issues, None)
+        return None
 
+
+def _validate_bundle_document(
+    document: SkillDocument,
+    directory_name: str,
+    skill_md_path: str,
+    issues: list[ValidationIssue],
+) -> None:
     if document.frontmatter.name != directory_name:
         issues.append(
             _error(
@@ -126,8 +148,31 @@ def parse_skill_bundle(files: SkillFiles) -> SkillBundleResult:
             )
         )
 
-    adapters = _parse_adapters(files, root, issues)
 
+def parse_skill_bundle(
+    files: SkillFiles, *, allow_extensions: bool = False
+) -> SkillBundleResult:
+    """Validate one skill bundle rooted at skills/<name>/."""
+    issues: list[ValidationIssue] = []
+    directory_name = _single_skill_root(files, issues)
+    if directory_name is None:
+        return _result(issues, None)
+    root = f"skills/{directory_name}"
+    if not _validate_skill_directory(directory_name, root, issues):
+        return _result(issues, None)
+    skill_md_path = f"{root}/SKILL.md"
+    document = _parse_bundle_document(
+        files,
+        skill_md_path,
+        issues,
+        allow_extensions=allow_extensions,
+    )
+    if document is None:
+        return _result(issues, None)
+    _validate_bundle_document(document, directory_name, skill_md_path, issues)
+    adapters = _parse_adapters(
+        files, root, issues, allow_extensions=allow_extensions
+    )
     report = ValidationReport(issues=tuple(issues))
     if report.has_errors:
         return SkillBundleResult(skill=None, report=report)
@@ -171,13 +216,11 @@ def _skill_roots(files: SkillFiles) -> set[str]:
     return roots
 
 
-def _parse_adapters(
+def _adapter_groups(
     files: SkillFiles,
-    root: str,
+    prefix: str,
     issues: list[ValidationIssue],
-) -> tuple[ParsedAdapter, ...]:
-    parsed: list[ParsedAdapter] = []
-    prefix = f"{root}/adapters/"
+) -> dict[str, list[str]]:
     groups: dict[str, list[str]] = {}
     for path in files:
         if not path.startswith(prefix):
@@ -194,62 +237,125 @@ def _parse_adapters(
             )
             continue
         groups.setdefault(parts[0], []).append(path)
+    return groups
 
+
+def _parse_adapter_document(
+    files: SkillFiles,
+    adapter_md: str,
+    issues: list[ValidationIssue],
+    *,
+    allow_extensions: bool,
+) -> SkillDocument | None:
+    try:
+        return parse_skill_markdown(
+            _read_text(files, adapter_md),
+            path=adapter_md,
+            allow_extensions=allow_extensions,
+        )
+    except FrontmatterError as exc:
+        issues.append(_error(exc.code, str(exc), adapter_md))
+        return None
+    except ValidationError as exc:
+        issues.append(
+            _error(
+                IssueCode.INVALID_FRONTMATTER_FIELD,
+                _describe_validation_error(exc),
+                adapter_md,
+            )
+        )
+        return None
+
+
+def _validate_adapter_document(
+    document: SkillDocument,
+    *,
+    adapter_key: str,
+    adapter_md: str,
+    issues: list[ValidationIssue],
+) -> None:
+    if document.frontmatter.name != adapter_key:
+        issues.append(
+            _error(
+                IssueCode.ADAPTER_NAME_MISMATCH,
+                f"adapter name {document.frontmatter.name!r} must match "
+                f"directory {adapter_key!r}",
+                adapter_md,
+            )
+        )
+    if not document.body.strip():
+        issues.append(
+            _error(
+                IssueCode.EMPTY_BODY,
+                "adapter SKILL.md body must contain instructions",
+                adapter_md,
+            )
+        )
+
+
+def _parse_adapter(
+    files: SkillFiles,
+    *,
+    adapter_key: str,
+    prefix: str,
+    issues: list[ValidationIssue],
+    allow_extensions: bool,
+) -> ParsedAdapter | None:
+    adapter_dir = f"{prefix}{adapter_key}"
+    try:
+        validate_adapter_key(adapter_key)
+    except ValueError as exc:
+        issues.append(
+            _error(IssueCode.INVALID_ADAPTER_KEY, str(exc), adapter_dir)
+        )
+        return None
+    adapter_md = f"{adapter_dir}/SKILL.md"
+    if adapter_md not in files:
+        issues.append(
+            _error(
+                IssueCode.MISSING_ADAPTER_SKILL_MD,
+                f"adapter {adapter_key!r} requires SKILL.md",
+                adapter_dir,
+            )
+        )
+        return None
+    issues_before = len(issues)
+    document = _parse_adapter_document(
+        files, adapter_md, issues, allow_extensions=allow_extensions
+    )
+    if document is None:
+        return None
+    _validate_adapter_document(
+        document,
+        adapter_key=adapter_key,
+        adapter_md=adapter_md,
+        issues=issues,
+    )
+    if len(issues) != issues_before:
+        return None
+    return ParsedAdapter(adapter_key=adapter_key, document=document)
+
+
+def _parse_adapters(
+    files: SkillFiles,
+    root: str,
+    issues: list[ValidationIssue],
+    *,
+    allow_extensions: bool,
+) -> tuple[ParsedAdapter, ...]:
+    prefix = f"{root}/adapters/"
+    groups = _adapter_groups(files, prefix, issues)
+    parsed: list[ParsedAdapter] = []
     for adapter_key in sorted(groups):
-        adapter_dir = f"{prefix}{adapter_key}"
-        try:
-            validate_adapter_key(adapter_key)
-        except ValueError as exc:
-            issues.append(
-                _error(IssueCode.INVALID_ADAPTER_KEY, str(exc), adapter_dir)
-            )
-            continue
-        adapter_md = f"{adapter_dir}/SKILL.md"
-        if adapter_md not in files:
-            issues.append(
-                _error(
-                    IssueCode.MISSING_ADAPTER_SKILL_MD,
-                    f"adapter {adapter_key!r} requires SKILL.md",
-                    adapter_dir,
-                )
-            )
-            continue
-        issues_before = len(issues)
-        try:
-            document = parse_skill_markdown(
-                _read_text(files, adapter_md), path=adapter_md
-            )
-        except FrontmatterError as exc:
-            issues.append(_error(exc.code, str(exc), adapter_md))
-            continue
-        except ValidationError as exc:
-            issues.append(
-                _error(
-                    IssueCode.INVALID_FRONTMATTER_FIELD,
-                    _describe_validation_error(exc),
-                    adapter_md,
-                )
-            )
-            continue
-        if document.frontmatter.name != adapter_key:
-            issues.append(
-                _error(
-                    IssueCode.ADAPTER_NAME_MISMATCH,
-                    f"adapter name {document.frontmatter.name!r} must match "
-                    f"directory {adapter_key!r}",
-                    adapter_md,
-                )
-            )
-        if not document.body.strip():
-            issues.append(
-                _error(
-                    IssueCode.EMPTY_BODY,
-                    "adapter SKILL.md body must contain instructions",
-                    adapter_md,
-                )
-            )
-        if len(issues) == issues_before:
-            parsed.append(ParsedAdapter(adapter_key=adapter_key, document=document))
+        adapter = _parse_adapter(
+            files,
+            adapter_key=adapter_key,
+            prefix=prefix,
+            issues=issues,
+            allow_extensions=allow_extensions,
+        )
+        if adapter is not None:
+            parsed.append(adapter)
     return tuple(parsed)
 
 

@@ -30,12 +30,7 @@ class FrontmatterError(LifecycleError):
         self.code = code
 
 
-def split_frontmatter(text: str) -> FrontmatterBlock:
-    """Return the parsed YAML mapping and the Markdown body.
-
-    Raises FrontmatterError with a reportable code when the block is missing,
-    unterminated, not valid YAML, or not a string-keyed mapping.
-    """
+def _frontmatter_lines(text: str) -> list[str]:
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
     if normalized.startswith(_BOM):
         normalized = normalized[1:]
@@ -45,43 +40,67 @@ def split_frontmatter(text: str) -> FrontmatterBlock:
             IssueCode.MISSING_FRONTMATTER,
             "SKILL.md must start with a '---' frontmatter block",
         )
+    return lines
 
-    closing: int | None = None
+
+def _closing_index(lines: list[str]) -> int:
     for index in range(1, len(lines)):
         if lines[index].rstrip() == "---":
-            closing = index
-            break
-    if closing is None:
-        raise FrontmatterError(
-            IssueCode.UNTERMINATED_FRONTMATTER,
-            "frontmatter block is not closed by a '---' line",
-        )
+            return index
+    raise FrontmatterError(
+        IssueCode.UNTERMINATED_FRONTMATTER,
+        "frontmatter block is not closed by a '---' line",
+    )
 
+
+def _parse_yaml_frontmatter(lines: list[str], closing: int) -> object:
     try:
-        parsed: object = yaml.safe_load("\n".join(lines[1:closing]))
+        return yaml.safe_load("\n".join(lines[1:closing]))
     except yaml.YAMLError as exc:
         raise FrontmatterError(
             IssueCode.INVALID_FRONTMATTER_YAML,
             f"frontmatter is not valid YAML: {exc}",
         ) from exc
 
+
+def _frontmatter_mapping(parsed: object) -> Mapping[str, object]:
     if parsed is None:
-        data: Mapping[str, object] = {}
-    elif isinstance(parsed, dict):
-        for key in parsed:
-            if not isinstance(key, str):
-                raise FrontmatterError(
-                    IssueCode.FRONTMATTER_NOT_MAPPING,
-                    "frontmatter keys must be strings",
-                )
-        data = cast("Mapping[str, object]", parsed)
-    else:
+        return {}
+    if not isinstance(parsed, dict):
         raise FrontmatterError(
             IssueCode.FRONTMATTER_NOT_MAPPING,
             "frontmatter must be a YAML mapping",
         )
+    for key in parsed:
+        if not isinstance(key, str):
+            raise FrontmatterError(
+                IssueCode.FRONTMATTER_NOT_MAPPING,
+                "frontmatter keys must be strings",
+            )
+    return cast("Mapping[str, object]", parsed)
 
+
+def _frontmatter_data(lines: list[str], closing: int) -> Mapping[str, object]:
+    parsed = _parse_yaml_frontmatter(lines, closing)
+    return _frontmatter_mapping(parsed)
+
+
+def _frontmatter_body(lines: list[str], closing: int) -> str:
     body = "\n".join(lines[closing + 1 :])
     if body.startswith("\n"):
         body = body[1:]
-    return FrontmatterBlock(data=data, body=body)
+    return body
+
+
+def split_frontmatter(text: str) -> FrontmatterBlock:
+    """Return the parsed YAML mapping and the Markdown body.
+
+    Raises FrontmatterError with a reportable code when the block is missing,
+    unterminated, not valid YAML, or not a string-keyed mapping.
+    """
+    lines = _frontmatter_lines(text)
+    closing = _closing_index(lines)
+    return FrontmatterBlock(
+        data=_frontmatter_data(lines, closing),
+        body=_frontmatter_body(lines, closing),
+    )

@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 from collections.abc import Mapping
+from contextlib import suppress
 from pathlib import Path
 
 from skill_lifecycle.domain.errors import LifecycleError
@@ -36,6 +37,10 @@ class RevisionNotFoundError(GitStoreError):
     """A commit or version tag does not exist."""
 
 
+def _is_under_prefix(name: str, prefix: str) -> bool:
+    return name == prefix or name.startswith(f"{prefix}/")
+
+
 class GitContentStore(ContentStore):
     """Stores asset revisions as commits in a local Git repository.
 
@@ -65,15 +70,14 @@ class GitContentStore(ContentStore):
         self._repo.mkdir(parents=True, exist_ok=True)
         self._run_text("init", "-q")
 
-    def commit_revision(
+    def _validate_commit_request(
         self,
         *,
-        asset_kind: AssetKind,
         asset_name: SkillName,
         version: SemVer,
         files: Mapping[str, str | bytes],
         message: str,
-    ) -> ContentRef:
+    ) -> None:
         validate_skill_name(asset_name)
         validate_semver(version)
         if not message.strip():
@@ -81,15 +85,55 @@ class GitContentStore(ContentStore):
         if not files:
             raise GitStoreError("a revision must contain at least one file")
 
+    def _version_tag_for(
+        self,
+        *,
+        asset_kind: AssetKind,
+        asset_name: SkillName,
+        version: SemVer,
+    ) -> str:
         tag = self._version_tag(asset_kind, asset_name, version)
         self._require_valid_tag(tag)
         if self._tag_exists(tag):
             raise VersionAlreadyExistsError(
-                f"version {version!r} already exists for {asset_kind.value}/{asset_name}"
+                f"version {version!r} already exists for "
+                f"{asset_kind.value}/{asset_name}"
             )
+        return tag
 
-        paths = self._write_files(asset_kind, asset_name, files)
-        self._run_text("add", "--", *paths)
+    def _commit_failure(
+        self,
+        *,
+        asset_kind: AssetKind,
+        asset_name: SkillName,
+        version: SemVer,
+        commit: subprocess.CompletedProcess[str],
+    ) -> GitStoreError:
+        output = f"{commit.stdout}\n{commit.stderr}".lower()
+        if "nothing to commit" in output or "no changes added" in output:
+            return NothingToCommitError(
+                f"revision {version!r} has no changes for "
+                f"{asset_kind.value}/{asset_name}"
+            )
+        return GitStoreError(
+            self._failure(("commit",), commit.stdout + commit.stderr)
+        )
+
+    def _stage_and_commit(
+        self,
+        *,
+        asset_kind: AssetKind,
+        asset_name: SkillName,
+        version: SemVer,
+        files: Mapping[str, str | bytes],
+        message: str,
+    ) -> None:
+        written = self._write_files(asset_kind, asset_name, files)
+        removed = self._remove_stale_files(
+            asset_kind, asset_name, set(written)
+        )
+        paths = tuple(sorted(set(written) | set(removed)))
+        self._run_text("add", "-A", "--", *paths)
         commit = self._run_text(
             "-c",
             f"user.name={self._author_name}",
@@ -104,27 +148,58 @@ class GitContentStore(ContentStore):
             check=False,
         )
         if commit.returncode != 0:
-            output = f"{commit.stdout}\n{commit.stderr}".lower()
-            if "nothing to commit" in output or "no changes added" in output:
-                raise NothingToCommitError(
-                    f"revision {version!r} has no changes for "
-                    f"{asset_kind.value}/{asset_name}"
-                )
-            raise GitStoreError(self._failure(("commit",), commit.stdout + commit.stderr))
+            raise self._commit_failure(
+                asset_kind=asset_kind,
+                asset_name=asset_name,
+                version=version,
+                commit=commit,
+            )
+
+    def commit_revision(
+        self,
+        *,
+        asset_kind: AssetKind,
+        asset_name: SkillName,
+        version: SemVer,
+        files: Mapping[str, str | bytes],
+        message: str,
+    ) -> ContentRef:
+        self._validate_commit_request(
+            asset_name=asset_name,
+            version=version,
+            files=files,
+            message=message,
+        )
+        tag = self._version_tag_for(
+            asset_kind=asset_kind,
+            asset_name=asset_name,
+            version=version,
+        )
+        self._stage_and_commit(
+            asset_kind=asset_kind,
+            asset_name=asset_name,
+            version=version,
+            files=files,
+            message=message,
+        )
         self._run_text("-c", "tag.gpgSign=false", "tag", tag)
         sha = self._run_text("rev-parse", "HEAD").stdout.strip()
         return ContentRef(
             commit_sha=sha, path=f"{asset_kind.directory}/{asset_name}"
         )
 
-    def read_revision(self, ref: ContentRef) -> Mapping[str, bytes]:
+    def _validate_ref_store(self, ref: ContentRef) -> None:
         if ref.store != "git":
             raise GitStoreError(f"unsupported content store {ref.store!r}")
+
+    def _require_commit_exists(self, ref: ContentRef) -> None:
         verify = self._run_text(
             "rev-parse", "--verify", "--quiet", f"{ref.commit_sha}^{{commit}}", check=False
         )
         if verify.returncode != 0:
             raise RevisionNotFoundError(f"commit {ref.commit_sha!r} does not exist")
+
+    def _revision_names(self, ref: ContentRef) -> list[str]:
         listing = self._run_text(
             "ls-tree", "-r", "--name-only", "-z", ref.commit_sha, "--", ref.path,
             check=False,
@@ -136,10 +211,21 @@ class GitContentStore(ContentStore):
             raise RevisionNotFoundError(
                 f"commit {ref.commit_sha!r} has no files under {ref.path!r}"
             )
+        return names
+
+    def _read_revision_files(
+        self, ref: ContentRef, names: list[str]
+    ) -> dict[str, bytes]:
         return {
             name: self._run_bytes("show", f"{ref.commit_sha}:{name}").stdout
             for name in names
         }
+
+    def read_revision(self, ref: ContentRef) -> Mapping[str, bytes]:
+        self._validate_ref_store(ref)
+        self._require_commit_exists(ref)
+        names = self._revision_names(ref)
+        return self._read_revision_files(ref, names)
 
     def list_versions(
         self, asset_kind: AssetKind, asset_name: SkillName
@@ -193,6 +279,29 @@ class GitContentStore(ContentStore):
         )
         return result.returncode == 0
 
+    def _asset_file_target(
+        self,
+        prefix: str,
+        raw_path: str,
+    ) -> tuple[str, Path]:
+        relative = self._normalize_path(raw_path)
+        if relative != prefix and not relative.startswith(f"{prefix}/"):
+            raise GitStoreError(
+                f"file {raw_path!r} is outside the asset directory {prefix!r}"
+            )
+        target = (self._repo / relative).resolve()
+        if not target.is_relative_to(self._repo):
+            raise GitStoreError(f"file {raw_path!r} escapes the repository")
+        return relative, target
+
+    @staticmethod
+    def _write_content(target: Path, content: str | bytes) -> None:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(content, bytes):
+            target.write_bytes(content)
+        else:
+            target.write_text(content, encoding="utf-8")
+
     def _write_files(
         self,
         asset_kind: AssetKind,
@@ -202,21 +311,42 @@ class GitContentStore(ContentStore):
         prefix = f"{asset_kind.directory}/{asset_name}"
         written: set[str] = set()
         for raw_path, content in files.items():
-            relative = self._normalize_path(raw_path)
-            if relative != prefix and not relative.startswith(f"{prefix}/"):
-                raise GitStoreError(
-                    f"file {raw_path!r} is outside the asset directory {prefix!r}"
-                )
-            target = (self._repo / relative).resolve()
-            if not target.is_relative_to(self._repo):
-                raise GitStoreError(f"file {raw_path!r} escapes the repository")
-            target.parent.mkdir(parents=True, exist_ok=True)
-            if isinstance(content, bytes):
-                target.write_bytes(content)
-            else:
-                target.write_text(content, encoding="utf-8")
+            relative, target = self._asset_file_target(prefix, raw_path)
+            self._write_content(target, content)
             written.add(relative)
         return tuple(sorted(written))
+
+    def _tracked_asset_names(self, prefix: str) -> tuple[str, ...]:
+        listing = self._run_text(
+            "ls-tree", "-r", "--name-only", "-z", "HEAD", "--", prefix, check=False
+        )
+        if listing.returncode != 0:
+            return ()
+        return tuple(
+            entry for entry in listing.stdout.split("\0") if entry
+        )
+
+    def _unlink_tracked_file(self, name: str) -> None:
+        target = (self._repo / name).resolve()
+        if not target.is_relative_to(self._repo):
+            raise GitStoreError(f"tracked file {name!r} escapes the repository")
+        with suppress(FileNotFoundError):
+            target.unlink()
+
+    def _remove_stale_files(
+        self,
+        asset_kind: AssetKind,
+        asset_name: str,
+        keep: set[str],
+    ) -> tuple[str, ...]:
+        prefix = f"{asset_kind.directory}/{asset_name}"
+        removed: list[str] = []
+        for name in self._tracked_asset_names(prefix):
+            if name in keep or not _is_under_prefix(name, prefix):
+                continue
+            self._unlink_tracked_file(name)
+            removed.append(name)
+        return tuple(removed)
 
     def _normalize_path(self, raw_path: str) -> str:
         normalized = raw_path.replace("\\", "/")

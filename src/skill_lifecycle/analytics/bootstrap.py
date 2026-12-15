@@ -19,30 +19,28 @@ class BootstrapInterval:
     cost_high: float
 
 
-def bootstrap_paired_differences(
+def _validate_bootstrap_inputs(
     *,
     quality: Sequence[float],
     success: Sequence[float],
     cost_per_case: Sequence[float],
     samples: int,
-    seed: int,
-    key: str,
-) -> BootstrapInterval | None:
-    """Resample task-set clusters with replacement, preserving pairing.
-
-    The same cluster indices are used for quality, success, and cost in each
-    replicate. ``None`` means fewer than two clusters, for which a percentile
-    interval is deliberately not reported.
-    """
+) -> None:
     if samples <= 0:
         raise AnalyticsError("bootstrap samples must be a positive integer")
     if not (len(quality) == len(success) == len(cost_per_case)):
         raise AnalyticsError("bootstrap metric sequences must have equal lengths")
-    cluster_count = len(quality)
-    if cluster_count < 2:
-        return None
 
-    rng = random.Random(f"{seed}:{key}")
+
+def _resample_paired_clusters(
+    *,
+    quality: Sequence[float],
+    success: Sequence[float],
+    cost_per_case: Sequence[float],
+    samples: int,
+    cluster_count: int,
+    rng: random.Random,
+) -> tuple[list[float], list[float], list[float]]:
     quality_values: list[float] = []
     success_values: list[float] = []
     cost_values: list[float] = []
@@ -58,7 +56,43 @@ def bootstrap_paired_differences(
         quality_values.append(quality_total / cluster_count)
         success_values.append(success_total / cluster_count)
         cost_values.append(cost_total / cluster_count)
+    return quality_values, success_values, cost_values
 
+
+def bootstrap_paired_differences(
+    *,
+    quality: Sequence[float],
+    success: Sequence[float],
+    cost_per_case: Sequence[float],
+    samples: int,
+    seed: int,
+    key: str,
+) -> BootstrapInterval | None:
+    """Resample task-set clusters with replacement, preserving pairing.
+
+    The same cluster indices are used for quality, success, and cost in each
+    replicate. ``None`` means fewer than two clusters, for which a percentile
+    interval is deliberately not reported.
+    """
+    _validate_bootstrap_inputs(
+        quality=quality,
+        success=success,
+        cost_per_case=cost_per_case,
+        samples=samples,
+    )
+    cluster_count = len(quality)
+    if cluster_count < 2:
+        return None
+
+    rng = random.Random(f"{seed}:{key}")
+    quality_values, success_values, cost_values = _resample_paired_clusters(
+        quality=quality,
+        success=success,
+        cost_per_case=cost_per_case,
+        samples=samples,
+        cluster_count=cluster_count,
+        rng=rng,
+    )
     return BootstrapInterval(
         quality_low=linear_percentile(quality_values, 0.025),
         quality_high=linear_percentile(quality_values, 0.975),

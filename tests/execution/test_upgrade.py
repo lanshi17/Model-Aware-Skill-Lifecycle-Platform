@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from skill_lifecycle.domain.errors import AdapterNotAvailableError
@@ -22,6 +24,7 @@ from skill_lifecycle.execution.upgrade import (
     UpgradePlan,
     UpgradeRunner,
 )
+from skill_lifecycle.storage.traces import DirectoryTraceStore
 
 
 class FakeHarness:
@@ -50,6 +53,7 @@ class FakeHarness:
             tool_calls=1,
             human_interventions=0,
             trace_ref=f"trace/{request.model_id}/{request.task_id}",
+            trace_payload={"model": request.model_id, "task": request.task_id},
         )
 
 
@@ -218,3 +222,16 @@ def test_blank_legacy_instructions_are_rejected() -> None:
 def test_harness_protocol_is_structural() -> None:
     harness: Harness = FakeHarness()
     assert harness.harness_id == "fake"
+
+
+def test_trace_payloads_persist_for_every_configuration(tmp_path: Path) -> None:
+    store = DirectoryTraceStore(tmp_path / "traces")
+    result = UpgradeRunner(FakeHarness(), trace_store=store).run(_plan())
+
+    refs = result.traces[RunConfig.NEW_CORE_ADAPTER]
+    assert result.persisted_traces[RunConfig.NEW_CORE_ADAPTER] == refs
+    assert store.load(refs[0]) == {
+        "model": "claude-next",
+        "task": "c1",
+    }
+    assert all(len(paths) == 2 for paths in result.persisted_traces.values())

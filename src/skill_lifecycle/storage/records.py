@@ -78,6 +78,27 @@ class WorkflowRecord(BaseModel):
         return self
 
 
+def _validate_retirement(
+    superseded_by: SkillName | None,
+    retired_at: AwareDatetime | None,
+    name: str,
+) -> None:
+    if superseded_by is None:
+        raise ValueError("a retired skill must name the skill that supersedes it")
+    if superseded_by == name:
+        raise ValueError("a skill cannot supersede itself")
+    if retired_at is None:
+        raise ValueError("a retired skill must record when it was retired")
+
+
+def _validate_active_status(
+    superseded_by: SkillName | None,
+    retired_at: AwareDatetime | None,
+) -> None:
+    if superseded_by is not None or retired_at is not None:
+        raise ValueError("only retired skills carry superseded_by and retired_at")
+
+
 def _check_status(
     status: RecordStatus,
     superseded_by: SkillName | None,
@@ -85,21 +106,37 @@ def _check_status(
     name: str,
 ) -> None:
     if status is RecordStatus.RETIRED:
-        if superseded_by is None:
-            raise ValueError("a retired skill must name the skill that supersedes it")
-        if superseded_by == name:
-            raise ValueError("a skill cannot supersede itself")
-        if retired_at is None:
-            raise ValueError("a retired skill must record when it was retired")
+        _validate_retirement(superseded_by, retired_at, name)
         return
-    if superseded_by is not None or retired_at is not None:
-        raise ValueError("only retired skills carry superseded_by and retired_at")
+    _validate_active_status(superseded_by, retired_at)
 
 
 def _check_release(release: ReleaseState, kind: AssetKind, name: str) -> None:
     if release.asset_kind is not kind or release.asset_name != name:
         raise ValueError(
             f"release state must belong to {kind.value}/{name}"
+        )
+
+
+def _check_candidate_identity(
+    candidate: CandidateRevision,
+    kind: AssetKind,
+    name: str,
+) -> None:
+    if candidate.asset_kind is not kind or candidate.asset_name != name:
+        raise ValueError(f"candidates must belong to {kind.value}/{name}")
+
+
+def _check_candidate_version(
+    candidate: CandidateRevision,
+    seen: set[str],
+    released: set[str],
+) -> None:
+    if candidate.version in seen:
+        raise ValueError(f"duplicate candidate version {candidate.version!r}")
+    if candidate.version in released:
+        raise ValueError(
+            f"candidate version {candidate.version!r} is already released"
         )
 
 
@@ -112,12 +149,6 @@ def _check_candidates(
     released = {revision.version for revision in release.history}
     seen: set[str] = set()
     for candidate in candidates:
-        if candidate.asset_kind is not kind or candidate.asset_name != name:
-            raise ValueError(f"candidates must belong to {kind.value}/{name}")
-        if candidate.version in seen:
-            raise ValueError(f"duplicate candidate version {candidate.version!r}")
-        if candidate.version in released:
-            raise ValueError(
-                f"candidate version {candidate.version!r} is already released"
-            )
+        _check_candidate_identity(candidate, kind, name)
+        _check_candidate_version(candidate, seen, released)
         seen.add(candidate.version)

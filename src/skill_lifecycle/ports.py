@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from skill_lifecycle.domain.model import ModelProfile
 from skill_lifecycle.domain.revision import AssetKind
@@ -46,6 +46,19 @@ class ContentStore(Protocol):
         self, asset_kind: AssetKind, asset_name: SkillName, version: SemVer
     ) -> ContentRef:
         """Return the location of an existing version."""
+        ...
+
+
+class TraceStore(Protocol):
+    """Object-store seam for evaluation trace payloads keyed by trace_ref."""
+
+    def save(self, trace_ref: str, payload: Mapping[str, Any]) -> None:
+        """Persist one JSON payload; an existing ref may only be rewritten with
+        identical content."""
+        ...
+
+    def load(self, trace_ref: str) -> Mapping[str, Any] | None:
+        """Return the stored payload, or ``None`` when the trace is absent."""
         ...
 
 

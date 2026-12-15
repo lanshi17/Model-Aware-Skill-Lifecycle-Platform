@@ -6,9 +6,10 @@ import sys
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from skill_lifecycle.execution.harness import HarnessError, SubprocessHarness
-from skill_lifecycle.execution.models import HarnessRequest
+from skill_lifecycle.execution.models import HarnessOutcome, HarnessRequest
 
 _REQUEST = HarnessRequest(
     task_set_id="medical-qa-v3",
@@ -45,6 +46,7 @@ def test_parses_outcome_from_stdout(tmp_path: Path) -> None:
         "  'tool_calls': 3,\n"
         "  'human_interventions': 0,\n"
         "  'trace_ref': 'trace/' + request['task_id'],\n"
+        "  'trace_payload': {'task': request['task_id']},\n"
         "}))\n",
         encoding="utf-8",
     )
@@ -57,6 +59,7 @@ def test_parses_outcome_from_stdout(tmp_path: Path) -> None:
     assert outcome.quality == 0.9
     assert outcome.tool_calls == 3
     assert outcome.trace_ref == "trace/c1"
+    assert outcome.trace_payload == {"task": "c1"}
     assert outcome.regression is False
 
 
@@ -100,3 +103,16 @@ def test_missing_command_is_reported() -> None:
 def test_command_must_not_be_empty() -> None:
     with pytest.raises(ValueError, match="non-empty"):
         SubprocessHarness([])
+
+
+def test_trace_payload_requires_trace_ref() -> None:
+    with pytest.raises(ValidationError, match="requires trace_ref"):
+        HarnessOutcome(
+            success=True,
+            quality=0.9,
+            cost_usd=0.1,
+            latency_ms=1,
+            tool_calls=0,
+            human_interventions=0,
+            trace_payload={"task": "c1"},
+        )
