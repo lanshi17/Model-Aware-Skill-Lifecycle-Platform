@@ -1,0 +1,105 @@
+{
+  "case_records": 21600,
+  "fact_rows_after_first": 21600,
+  "fact_rows_after_second": 21600,
+  "first_ingest": {
+    "accepted": 21600,
+    "all_records": {
+      "accepted": 22679,
+      "conflicts": 2,
+      "conserved": true,
+      "quarantined": 12,
+      "skipped": 5,
+      "total": 22698
+    },
+    "batch_id": "batch-20261214T134808Z-ec1e6e7a",
+    "case_records": {
+      "accepted": 21600,
+      "conflicts": 2,
+      "conserved": true,
+      "quarantined": 11,
+      "skipped": 0,
+      "total": 21613
+    },
+    "conflicts": 2,
+    "conserved": true,
+    "files_scanned": 1262,
+    "files_skipped": 0,
+    "group_issues": 1,
+    "quarantined": 11,
+    "skipped": 0,
+    "summary": {
+      "accepted": 1079,
+      "conflicts": 0,
+      "conserved": true,
+      "quarantined": 1,
+      "skipped": 5,
+      "total": 1085
+    },
+    "summary_runs": {
+      "accepted": 1079,
+      "conflicts": 0,
+      "conserved": true,
+      "quarantined": 1,
+      "skipped": 5,
+      "total": 1085
+    },
+    "total": 21613
+  },
+  "generated_at": "2026-12-14T13:48:13.918322+00:00",
+  "second_ingest": {
+    "accepted": 0,
+    "all_records": {
+      "accepted": 0,
+      "conflicts": 0,
+      "conserved": true,
+      "quarantined": 0,
+      "skipped": 22698,
+      "total": 22698
+    },
+    "batch_id": "batch-20261214T134810Z-341e2b1f",
+    "case_records": {
+      "accepted": 0,
+      "conflicts": 0,
+      "conserved": true,
+      "quarantined": 0,
+      "skipped": 21613,
+      "total": 21613
+    },
+    "conflicts": 0,
+    "conserved": true,
+    "files_scanned": 1262,
+    "files_skipped": 1262,
+    "group_issues": 1,
+    "quarantined": 0,
+    "skipped": 21613,
+    "summary": {
+      "accepted": 0,
+      "conflicts": 0,
+      "conserved": true,
+      "quarantined": 0,
+      "skipped": 1085,
+      "total": 1085
+    },
+    "summary_runs": {
+      "accepted": 0,
+      "conflicts": 0,
+      "conserved": true,
+      "quarantined": 0,
+      "skipped": 1085,
+      "total": 1085
+    },
+    "total": 21613
+  },
+  "summary_rows_after_first": 1079,
+  "summary_rows_after_second": 1079,
+  "summary_runs": 1080,
+  "timings_seconds": {
+    "generate": 0.259858,
+    "ingest_first": 1.506789,
+    "ingest_second": 0.53035,
+    "report": 3.344131,
+    "total": 5.641128
+  },
+  "within_ingest_limit_60s": true
+}

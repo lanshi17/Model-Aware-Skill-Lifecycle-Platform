@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from collections.abc import Mapping
 from pathlib import Path
@@ -233,12 +234,21 @@ class GitContentStore(ContentStore):
     def _command(self, args: tuple[str, ...]) -> list[str]:
         return ["git", "-C", str(self._repo), *args]
 
+    @staticmethod
+    def _environment() -> dict[str, str]:
+        # Git translates status messages; C locale keeps "nothing to commit"
+        # detection stable regardless of the operator's language settings.
+        return {**os.environ, "LC_ALL": "C", "LANGUAGE": "C"}
+
     def _run_text(
         self, *args: str, check: bool = True
     ) -> subprocess.CompletedProcess[str]:
         try:
             result = subprocess.run(
-                self._command(args), capture_output=True, text=True
+                self._command(args),
+                capture_output=True,
+                text=True,
+                env=self._environment(),
             )
         except FileNotFoundError as exc:
             raise GitStoreError("git executable was not found") from exc
@@ -252,7 +262,11 @@ class GitContentStore(ContentStore):
         self, *args: str, check: bool = True
     ) -> subprocess.CompletedProcess[bytes]:
         try:
-            result = subprocess.run(self._command(args), capture_output=True)
+            result = subprocess.run(
+                self._command(args),
+                capture_output=True,
+                env=self._environment(),
+            )
         except FileNotFoundError as exc:
             raise GitStoreError("git executable was not found") from exc
         if check and result.returncode != 0:

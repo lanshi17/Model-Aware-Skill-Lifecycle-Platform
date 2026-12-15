@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from skill_lifecycle.analytics.ingest import ingest_directory
+from skill_lifecycle.analytics.store import AnalysisStore
 from skill_lifecycle.cli import main
 
 _NAME = "medical-literature"
@@ -197,8 +199,10 @@ def test_evaluate_runs_six_configurations(
     assert "+0.400" in stdout
     assert "+0.300" in stdout
     assert "written:" in stdout
+    assert "records written:" not in stdout
 
     payload = json.loads(output.read_text(encoding="utf-8"))
+    assert set(payload) == {"comparison", "traces"}
     runs = payload["comparison"]["runs"]
     assert len(runs) == 6
     assert payload["comparison"]["old_model_id"] == "claude-prev"
@@ -219,6 +223,115 @@ def test_evaluate_runs_six_configurations(
     )
     assert adapter["metrics"]["quality"] == pytest.approx(0.9)
     assert adapter["artifact_ref"] == "traces/upgrade/new-model+core-adapter"
+
+
+def test_evaluate_records_dir_writes_complete_jsonl_per_config(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    skill_dir = _write_skill(tmp_path)
+    task_set = _write_task_set(tmp_path)
+    old_model, new_model = _write_models(tmp_path)
+    workflow = _write_workflow(tmp_path)
+    harness = _write_harness(tmp_path)
+    legacy = tmp_path / "legacy.txt"
+    legacy.write_text("LEGACY RULES.\n", encoding="utf-8")
+    records_dir = tmp_path / "case-records"
+
+    assert (
+        main(
+            [
+                "evaluate",
+                "--skill-dir",
+                str(skill_dir),
+                "--task-set",
+                str(task_set),
+                "--old-model",
+                str(old_model),
+                "--new-model",
+                str(new_model),
+                "--version",
+                "1.2.0",
+                "--legacy-file",
+                str(legacy),
+                "--artifact-prefix",
+                "traces/upgrade",
+                "--harness-command",
+                harness,
+                "--workflow",
+                str(workflow),
+                "--workflow-version",
+                "2.0.0",
+                "--output",
+                str(tmp_path / "comparison.json"),
+                "--records-dir",
+                str(records_dir),
+                "--run-id",
+                "run-42",
+            ]
+        )
+        == 0
+    )
+    assert "records written:" in capsys.readouterr().out
+
+    required = {
+        "task_set_id",
+        "evaluator_id",
+        "model_id",
+        "config",
+        "asset_version",
+        "workflow_version",
+        "case_id",
+        "success",
+        "quality",
+        "cost_usd",
+        "latency_ms",
+        "tool_calls",
+        "human_interventions",
+        "regression",
+        "safety_violation",
+        "trace_ref",
+    }
+    configs = (
+        "old-model+old-skill",
+        "new-model+no-skill",
+        "new-model+old-skill",
+        "new-model+core-only",
+        "new-model+core-adapter",
+        "new-model+optimized-workflow",
+    )
+    for config in configs:
+        path = records_dir / "run-42" / f"{config}.jsonl"
+        assert path.exists()
+        rows = [
+            json.loads(line)
+            for line in path.read_text(encoding="utf-8").splitlines()
+        ]
+        assert len(rows) == 2
+        assert [row["case_id"] for row in rows] == ["c1", "c2"]
+        for row in rows:
+            assert required <= set(row)
+            assert row["task_set_id"] == "medical-qa-v3"
+            assert row["evaluator_id"] == "grader-v1"
+            assert row["config"] == config
+            assert row["run_id"] == "run-42"
+            assert row["old_model_id"] == "claude-prev"
+            assert row["new_model_id"] == "claude-next"
+            assert row["trace_ref"].startswith("trace/")
+
+    no_skill_path = records_dir / "run-42" / "new-model+no-skill.jsonl"
+    no_skill = json.loads(no_skill_path.read_text(encoding="utf-8").splitlines()[0])
+    assert no_skill["asset_version"] is None
+    assert no_skill["workflow_version"] is None
+
+    database = tmp_path / "evaluate.db"
+    with AnalysisStore(database) as store:
+        ingested = ingest_directory(tmp_path, store)
+    assert ingested.case_records.total == 12
+    assert ingested.case_records.accepted == 12
+    assert ingested.case_records.quarantined == 0
+    assert ingested.summary_runs.total == 6
+    assert ingested.summary_runs.accepted == 6
+    assert ingested.group_issues == 0
 
 
 def test_evaluate_reports_missing_task_set(

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from skill_lifecycle.domain.errors import LifecycleError
@@ -19,6 +19,7 @@ from skill_lifecycle.domain.types import SemVer
 from skill_lifecycle.domain.workflow import WorkflowDefinition
 from skill_lifecycle.execution.harness import Harness
 from skill_lifecycle.execution.models import TaskSet
+from skill_lifecycle.execution.records import EvaluationCaseRecord
 from skill_lifecycle.execution.replay import replay
 
 
@@ -45,14 +46,18 @@ class UpgradePlan:
     workflow_version: SemVer | None = None
     policy: AdapterPolicy = AdapterPolicy.REQUIRE
     workdir: Path | None = None
+    run_id: str | None = None
 
 
 @dataclass(frozen=True)
 class UpgradeResult:
-    """The comparison plus the trace references each run produced."""
+    """The comparison, trace references, and case records for each run."""
 
     comparison: UpgradeComparison
     traces: Mapping[RunConfig, tuple[str, ...]]
+    case_records: Mapping[RunConfig, tuple[EvaluationCaseRecord, ...]] = field(
+        default_factory=dict
+    )
 
 
 class UpgradeRunner:
@@ -111,6 +116,9 @@ class UpgradeRunner:
 
         runs: list[EvaluationRun] = []
         traces: dict[RunConfig, tuple[str, ...]] = {}
+        case_records: dict[RunConfig, tuple[EvaluationCaseRecord, ...]] = {}
+        run_id = plan.run_id or plan.artifact_prefix
+        comparison_id = f"{plan.old_model.model_id}->{plan.new_model.model_id}"
         for config, model_id, asset_version, workflow_version, instructions in variants:
             replay_result = replay(
                 self._harness,
@@ -119,6 +127,7 @@ class UpgradeRunner:
                 instructions=instructions,
                 workdir=None if plan.workdir is None else str(plan.workdir),
             )
+            artifact_ref = f"{plan.artifact_prefix.rstrip('/')}/{config.value}"
             runs.append(
                 EvaluationRun(
                     config=config,
@@ -128,18 +137,46 @@ class UpgradeRunner:
                     task_set_id=plan.task_set.task_set_id,
                     evaluator_id=plan.task_set.evaluator_id,
                     metrics=replay_result.metrics,
-                    artifact_ref=(
-                        f"{plan.artifact_prefix.rstrip('/')}/{config.value}"
-                    ),
+                    artifact_ref=artifact_ref,
                 )
             )
             traces[config] = replay_result.trace_refs
+            case_records[config] = tuple(
+                EvaluationCaseRecord(
+                    task_set_id=plan.task_set.task_set_id,
+                    evaluator_id=plan.task_set.evaluator_id,
+                    model_id=model_id,
+                    config=config,
+                    asset_version=asset_version,
+                    workflow_version=workflow_version,
+                    case_id=case.case_id,
+                    success=case.outcome.success,
+                    quality=case.outcome.quality,
+                    cost_usd=case.outcome.cost_usd,
+                    latency_ms=case.outcome.latency_ms,
+                    tool_calls=case.outcome.tool_calls,
+                    human_interventions=case.outcome.human_interventions,
+                    regression=case.outcome.regression,
+                    safety_violation=case.outcome.safety_violation,
+                    trace_ref=case.outcome.trace_ref,
+                    artifact_ref=artifact_ref,
+                    run_id=run_id,
+                    comparison_id=comparison_id,
+                    old_model_id=plan.old_model.model_id,
+                    new_model_id=plan.new_model.model_id,
+                )
+                for case in replay_result.cases
+            )
         comparison = UpgradeComparison(
             old_model_id=plan.old_model.model_id,
             new_model_id=plan.new_model.model_id,
             runs=tuple(runs),
         )
-        return UpgradeResult(comparison=comparison, traces=traces)
+        return UpgradeResult(
+            comparison=comparison,
+            traces=traces,
+            case_records=case_records,
+        )
 
     def _check(self, plan: UpgradePlan) -> None:
         if not plan.legacy_instructions.strip():

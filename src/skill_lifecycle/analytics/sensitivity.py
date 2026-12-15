@@ -1,0 +1,354 @@
+"""Leave-one-task-set-out sensitivity for lift and model-pair conclusions."""
+
+from __future__ import annotations
+
+from skill_lifecycle.analytics.crossmodel import build_model_comparisons
+from skill_lifecycle.analytics.lift import build_lift_analysis
+from skill_lifecycle.analytics.models import (
+    GroupMetrics,
+    LiftRow,
+    ModelComparisonRow,
+    SensitivityRow,
+    SensitivitySummary,
+)
+
+_NOT_APPLICABLE = "NOT_APPLICABLE_FEWER_THAN_3_TASK_SETS"
+
+
+def build_sensitivity(
+    groups: tuple[GroupMetrics, ...],
+    *,
+    full_lifts: tuple[LiftRow, ...],
+    full_comparisons: tuple[ModelComparisonRow, ...],
+    bootstrap_samples: int,
+    seed: int,
+    cost_threshold_pct: float,
+) -> tuple[tuple[SensitivityRow, ...], tuple[SensitivitySummary, ...], str]:
+    task_sets = sorted({group.task_set_id for group in groups})
+    targets = _targets(full_lifts, full_comparisons)
+    if len(task_sets) < 3:
+        na_rows: list[SensitivityRow] = []
+        summaries: list[SensitivitySummary] = []
+        for analysis_type, target_id, label, conclusion, _count in targets:
+            na_rows.append(
+                SensitivityRow(
+                    analysis_type=analysis_type,
+                    target_id=target_id,
+                    label=label,
+                    omitted_task_set="",
+                    remaining_task_sets=0,
+                    status=_NOT_APPLICABLE,
+                    point_estimate=None,
+                    ci_low=None,
+                    ci_high=None,
+                    significance=_NOT_APPLICABLE,
+                    decision=_NOT_APPLICABLE,
+                    conclusion_changed=False,
+                    detail=f"only {len(task_sets)} task sets are available",
+                )
+            )
+            summaries.append(
+                SensitivitySummary(
+                    analysis_type=analysis_type,
+                    target_id=target_id,
+                    label=label,
+                    status=_NOT_APPLICABLE,
+                    full_conclusion=conclusion,
+                    evaluated_omissions=0,
+                    changed_omissions=0,
+                    stable=None,
+                    changed_task_sets=(),
+                )
+            )
+        return tuple(na_rows), tuple(summaries), _NOT_APPLICABLE
+
+    rows: list[SensitivityRow] = []
+    for full in full_lifts:
+        if len(full.task_sets) < 3:
+            rows.append(
+                _not_applicable_row(
+                    "lift", full.lift_id, _lift_label(full), len(full.task_sets)
+                )
+            )
+    for full_comparison in full_comparisons:
+        if len(full_comparison.task_sets) < 3:
+            rows.append(
+                _not_applicable_row(
+                    "cross_model",
+                    full_comparison.comparison_id,
+                    _comparison_label(full_comparison),
+                    len(full_comparison.task_sets),
+                )
+            )
+
+    for omitted in task_sets:
+        filtered = tuple(
+            group for group in groups if group.task_set_id != omitted
+        )
+        _pairs, lifts = build_lift_analysis(
+            filtered,
+            bootstrap_samples=bootstrap_samples,
+            seed=seed,
+            cost_threshold_pct=cost_threshold_pct,
+        )
+        _model_pairs, comparisons = build_model_comparisons(
+            filtered,
+            bootstrap_samples=bootstrap_samples,
+            seed=seed,
+        )
+        lifts_by_id = {lift.lift_id: lift for lift in lifts}
+        comparisons_by_id = {
+            item.comparison_id: item for item in comparisons
+        }
+
+        for full in full_lifts:
+            if len(full.task_sets) < 3 or omitted not in full.task_sets:
+                continue
+            current = lifts_by_id.get(full.lift_id)
+            if current is None:
+                rows.append(
+                    _missing_row("lift", full.lift_id, _lift_label(full), omitted)
+                )
+                continue
+            changed = (
+                current.decision != full.decision
+                or current.ci_excludes_zero != full.ci_excludes_zero
+            )
+            rows.append(
+                SensitivityRow(
+                    analysis_type="lift",
+                    target_id=full.lift_id,
+                    label=_lift_label(full),
+                    omitted_task_set=omitted,
+                    remaining_task_sets=len(full.task_sets) - 1,
+                    status=current.status,
+                    point_estimate=current.quality_lift,
+                    ci_low=current.quality_ci_low,
+                    ci_high=current.quality_ci_high,
+                    significance=current.ci_excludes_zero,
+                    decision=current.decision,
+                    conclusion_changed=changed,
+                    detail=(
+                        f"decision {full.decision} -> {current.decision}; "
+                        f"quality CI class {full.ci_excludes_zero} -> "
+                        f"{current.ci_excludes_zero}"
+                    ),
+                )
+            )
+
+        for full_comparison in full_comparisons:
+            if (
+                len(full_comparison.task_sets) < 3
+                or omitted not in full_comparison.task_sets
+            ):
+                continue
+            current_comparison = comparisons_by_id.get(
+                full_comparison.comparison_id
+            )
+            if current_comparison is None:
+                rows.append(
+                    _missing_row(
+                        "cross_model",
+                        full_comparison.comparison_id,
+                        _comparison_label(full_comparison),
+                        omitted,
+                    )
+                )
+                continue
+            full_signature = _comparison_signature(full_comparison)
+            current_signature = _comparison_signature(current_comparison)
+            changed = full_signature != current_signature
+            rows.append(
+                SensitivityRow(
+                    analysis_type="cross_model",
+                    target_id=full_comparison.comparison_id,
+                    label=_comparison_label(full_comparison),
+                    omitted_task_set=omitted,
+                    remaining_task_sets=len(full_comparison.task_sets) - 1,
+                    status=current_comparison.status,
+                    point_estimate=current_comparison.quality_delta,
+                    ci_low=current_comparison.quality_ci_low,
+                    ci_high=current_comparison.quality_ci_high,
+                    significance=current_comparison.quality_significance,
+                    decision=current_signature,
+                    conclusion_changed=changed,
+                    detail=(
+                        f"significance {full_signature} -> {current_signature}"
+                    ),
+                )
+            )
+
+    summaries = _summaries(full_lifts, full_comparisons, rows)
+    rows.sort(
+        key=lambda row: (
+            row.analysis_type,
+            row.target_id,
+            row.omitted_task_set,
+        )
+    )
+    summaries.sort(key=lambda item: (item.analysis_type, item.target_id))
+    return tuple(rows), tuple(summaries), "COMPUTED"
+
+
+def _targets(
+    lifts: tuple[LiftRow, ...],
+    comparisons: tuple[ModelComparisonRow, ...],
+) -> list[tuple[str, str, str, str, int]]:
+    targets = [
+        (
+            "lift",
+            lift.lift_id,
+            _lift_label(lift),
+            lift.decision,
+            len(lift.task_sets),
+        )
+        for lift in lifts
+    ]
+    targets.extend(
+        (
+            "cross_model",
+            item.comparison_id,
+            _comparison_label(item),
+            _comparison_signature(item),
+            len(item.task_sets),
+        )
+        for item in comparisons
+    )
+    return targets
+
+
+def _summaries(
+    lifts: tuple[LiftRow, ...],
+    comparisons: tuple[ModelComparisonRow, ...],
+    rows: list[SensitivityRow],
+) -> list[SensitivitySummary]:
+    full_conclusions = {
+        ("lift", lift.lift_id): lift.decision for lift in lifts
+    }
+    full_conclusions.update(
+        {
+            ("cross_model", item.comparison_id): _comparison_signature(item)
+            for item in comparisons
+        }
+    )
+    labels = {
+        ("lift", lift.lift_id): _lift_label(lift) for lift in lifts
+    }
+    labels.update(
+        {
+            ("cross_model", item.comparison_id): _comparison_label(item)
+            for item in comparisons
+        }
+    )
+    grouped: dict[tuple[str, str], list[SensitivityRow]] = {}
+    for row in rows:
+        grouped.setdefault((row.analysis_type, row.target_id), []).append(row)
+
+    summaries: list[SensitivitySummary] = []
+    for key, items in grouped.items():
+        changed = [item for item in items if item.conclusion_changed]
+        evaluated = [
+            item for item in items if item.omitted_task_set and item.status != _NOT_APPLICABLE
+        ]
+        if len(items) == 1 and items[0].status == _NOT_APPLICABLE:
+            status = _NOT_APPLICABLE
+            stable = None
+        elif any(item.status == "TARGET_REMOVED" for item in items):
+            status = "TARGET_REMOVED"
+            stable = False
+        else:
+            status = "COMPUTED"
+            stable = not changed
+        summaries.append(
+            SensitivitySummary(
+                analysis_type=key[0],
+                target_id=key[1],
+                label=labels[key],
+                status=status,
+                full_conclusion=full_conclusions[key],
+                evaluated_omissions=len(evaluated),
+                changed_omissions=len(changed),
+                stable=stable,
+                changed_task_sets=tuple(
+                    item.omitted_task_set for item in changed
+                ),
+            )
+        )
+
+    # Targets with fewer than three task sets have no per-omission rows yet.
+    covered = set(grouped)
+    for analysis_type, target_id, label, conclusion, count in _targets(
+        lifts, comparisons
+    ):
+        key = (analysis_type, target_id)
+        if key in covered or count >= 3:
+            continue
+        summaries.append(
+            SensitivitySummary(
+                analysis_type=analysis_type,
+                target_id=target_id,
+                label=label,
+                status=_NOT_APPLICABLE,
+                full_conclusion=conclusion,
+                evaluated_omissions=0,
+                changed_omissions=0,
+                stable=None,
+                changed_task_sets=(),
+            )
+        )
+    return summaries
+
+
+def _not_applicable_row(
+    analysis_type: str, target_id: str, label: str, task_set_count: int
+) -> SensitivityRow:
+    return SensitivityRow(
+        analysis_type=analysis_type,
+        target_id=target_id,
+        label=label,
+        omitted_task_set="",
+        remaining_task_sets=0,
+        status=_NOT_APPLICABLE,
+        point_estimate=None,
+        ci_low=None,
+        ci_high=None,
+        significance=_NOT_APPLICABLE,
+        decision=_NOT_APPLICABLE,
+        conclusion_changed=False,
+        detail=f"only {task_set_count} paired task sets are available",
+    )
+
+
+def _missing_row(
+    analysis_type: str, target_id: str, label: str, omitted: str
+) -> SensitivityRow:
+    return SensitivityRow(
+        analysis_type=analysis_type,
+        target_id=target_id,
+        label=label,
+        omitted_task_set=omitted,
+        remaining_task_sets=0,
+        status="TARGET_REMOVED",
+        point_estimate=None,
+        ci_low=None,
+        ci_high=None,
+        significance="NOT_COMPUTABLE",
+        decision="TARGET_REMOVED",
+        conclusion_changed=True,
+        detail="target disappeared after omitting the task set",
+    )
+
+
+def _lift_label(lift: LiftRow) -> str:
+    return f"{lift.model_id}/{lift.config}"
+
+
+def _comparison_label(row: ModelComparisonRow) -> str:
+    return f"{row.config}: {row.model_a} vs {row.model_b}"
+
+
+def _comparison_signature(row: ModelComparisonRow) -> str:
+    return (
+        f"quality={row.quality_significance};"
+        f"cost={row.cost_significance};p95={row.p95_significance}"
+    )

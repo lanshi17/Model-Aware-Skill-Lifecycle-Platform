@@ -5,14 +5,21 @@ from __future__ import annotations
 import argparse
 import json
 import shlex
+import sqlite3
 import sys
+import uuid
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 
 from pydantic import ValidationError
 
+from skill_lifecycle.analytics.errors import AnalyticsError
+from skill_lifecycle.analytics.ingest import ingest_directory
+from skill_lifecycle.analytics.report import build_analysis, write_report
+from skill_lifecycle.analytics.store import AnalysisStore, plan_migration
 from skill_lifecycle.domain.errors import LifecycleError
 from skill_lifecycle.domain.evaluation import RunConfig
 from skill_lifecycle.domain.model import ModelProfile
@@ -25,8 +32,13 @@ from skill_lifecycle.domain.revision import (
 )
 from skill_lifecycle.domain.workflow import WorkflowDefinition
 from skill_lifecycle.execution.harness import SubprocessHarness
+from skill_lifecycle.execution.records import validate_run_id, write_case_records
 from skill_lifecycle.execution.tasksets import load_task_set
-from skill_lifecycle.execution.upgrade import UpgradePlan, UpgradeRunner
+from skill_lifecycle.execution.upgrade import (
+    ExecutionError,
+    UpgradePlan,
+    UpgradeRunner,
+)
 from skill_lifecycle.merge import MergeService
 from skill_lifecycle.service import (
     SkillNotFoundError,
@@ -41,6 +53,8 @@ from skill_lifecycle.storage.sqlite import SqliteMetadataRegistry
 
 _DEFAULT_REPO = Path(".skill-lifecycle/repo")
 _DEFAULT_DATABASE = Path(".skill-lifecycle/registry.db")
+_DEFAULT_ANALYSIS_DATABASE = Path(".skill-lifecycle/analysis.db")
+_DEFAULT_REPORT_DIR = Path(".skill-lifecycle/report")
 
 
 @contextmanager
@@ -312,6 +326,18 @@ def _evaluate(args: argparse.Namespace) -> int:
         timeout_seconds=args.timeout,
         working_directory=args.harness_cwd,
     )
+    run_id = args.run_id
+    if args.records_dir is not None:
+        if run_id is None:
+            run_id = (
+                datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+                + "-"
+                + uuid.uuid4().hex[:8]
+            )
+        try:
+            validate_run_id(run_id)
+        except ValueError as exc:
+            raise ExecutionError(str(exc)) from exc
     plan = UpgradePlan(
         old_model=old_model,
         new_model=new_model,
@@ -328,6 +354,7 @@ def _evaluate(args: argparse.Namespace) -> int:
         workflow_version=args.workflow_version,
         policy=AdapterPolicy(args.adapter_policy),
         workdir=args.harness_cwd,
+        run_id=run_id,
     )
     result = UpgradeRunner(harness).run(plan)
     comparison = result.comparison
@@ -364,7 +391,263 @@ def _evaluate(args: argparse.Namespace) -> int:
             json.dumps(payload, indent=2), encoding="utf-8"
         )
         print(f"written: {args.output}")
+    if args.records_dir is not None and run_id is not None:
+        run_dir = write_case_records(
+            result.case_records, args.records_dir, run_id=run_id
+        )
+        print(f"records written: {run_dir}")
     return 0
+
+
+def _ingest(args: argparse.Namespace) -> int:
+    if getattr(args, "dry_run", False):
+        return _migration_dry_run(args.database)
+    input_dir = args.input_dir_option or args.input_dir
+    if input_dir is None:
+        raise AnalyticsError("ingest requires an input directory")
+    with AnalysisStore(args.database) as store:
+        result = ingest_directory(
+            input_dir, store, batch_id=args.batch_id
+        )
+    if args.json:
+        print(json.dumps(result.as_dict(), indent=2, sort_keys=True))
+        if args.fail_on_new_quarantine and result.new_anomaly_records:
+            print(
+                f"quality gate: {result.new_anomaly_records} new quarantine/"
+                "conflict records",
+                file=sys.stderr,
+            )
+            return 2
+        return 0
+
+    cases = result.case_records
+    summaries = result.summary_runs
+    print(f"batch: {result.batch_id}")
+    print(
+        "case records: "
+        f"total={cases.total} accepted={cases.accepted} "
+        f"quarantined={cases.quarantined} conflicts={cases.conflicts} "
+        f"skipped={cases.skipped}"
+    )
+    print(
+        "conservation: "
+        f"{cases.accepted}+{cases.quarantined}+{cases.conflicts}+"
+        f"{cases.skipped}={cases.total} "
+        f"({'ok' if cases.conserved else 'FAILED'})"
+    )
+    print(
+        "summary runs: "
+        f"total={summaries.total} accepted={summaries.accepted} "
+        f"quarantined={summaries.quarantined} conflicts={summaries.conflicts} "
+        f"skipped={summaries.skipped}"
+    )
+    print(
+        f"files: scanned={result.files_scanned} "
+        f"skipped_unchanged={result.files_skipped} "
+        f"current_group_issues={result.group_issues}"
+    )
+    if args.fail_on_new_quarantine and result.new_anomaly_records:
+        print(
+            f"quality gate: {result.new_anomaly_records} new quarantine/"
+            "conflict records",
+            file=sys.stderr,
+        )
+        return 2
+    return 0
+
+
+def _migration_dry_run(database: Path | str, *, as_json: bool = False) -> int:
+    plan = plan_migration(database)
+    if as_json:
+        print(json.dumps(plan, indent=2, sort_keys=True))
+        return 0
+    print(f"database: {plan['database']}")
+    print(
+        f"current: {plan['current_label']} "
+        f"(version {plan['current_version']})"
+    )
+    print(f"target_version: {plan['target_version']}")
+    print(f"backup_required: {str(plan['backup_required']).lower()}")
+    changes = plan["changes"]
+    if isinstance(changes, list) and changes:
+        print("changes:")
+        for change in changes:
+            print(f" - {change}")
+    else:
+        print("changes: none")
+    print("dry-run: no schema changes written")
+    return 0
+
+
+def _migrate(args: argparse.Namespace) -> int:
+    database = args.database
+    if args.dry_run:
+        return _migration_dry_run(database, as_json=args.json)
+    with AnalysisStore(database) as store:
+        version = store.schema_version
+        backup = store.last_backup_path
+    print(f"analysis schema version: {version}")
+    print(f"backup: {backup if backup is not None else 'not required'}")
+    return 0
+
+
+def _quarantine_list(args: argparse.Namespace) -> int:
+    database = args.database_option or args.database_path or _DEFAULT_ANALYSIS_DATABASE
+    if not Path(database).exists():
+        raise AnalyticsError(f"analysis database {database} does not exist")
+    if args.limit < 0:
+        raise AnalyticsError("--limit must be non-negative")
+    with AnalysisStore(database) as store:
+        rows = store.query_quarantine(
+            reason_codes=tuple(args.reason_codes) if args.reason_codes else None,
+            source_file=args.source_file,
+        )
+    samples = rows[: args.limit]
+    filters = {
+        "reason_codes": args.reason_codes or [],
+        "source_file": args.source_file,
+    }
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "matching_rows": len(rows),
+                    "returned_samples": len(samples),
+                    "filters": filters,
+                    "samples": [asdict(row) for row in samples],
+                },
+                indent=2,
+                sort_keys=True,
+            )
+        )
+        return 0
+    print(
+        f"matching_rows={len(rows)} returned_samples={len(samples)} "
+        f"reason_codes={','.join(args.reason_codes or []) or '*'} "
+        f"source_file={args.source_file or '*'}"
+    )
+    for row in samples:
+        print(
+            f"{row.source_path}:{row.line_number}\t{row.category}\t"
+            f"{row.reason_code}\t{row.detail}"
+        )
+    if not rows:
+        print("no matching quarantine rows")
+    return 0
+
+
+def _report(args: argparse.Namespace) -> int:
+    return _run_report(args)
+
+
+def _compare(args: argparse.Namespace) -> int:
+    return _run_report(args)
+
+
+def _run_report(args: argparse.Namespace) -> int:
+    database = args.database_option or args.database_path or _DEFAULT_ANALYSIS_DATABASE
+    if getattr(args, "dry_run", False):
+        return _migration_dry_run(database)
+    if str(database) != ":memory:" and not Path(database).exists():
+        raise AnalyticsError(f"analysis database {database} does not exist")
+    if args.bootstrap_samples <= 0:
+        raise AnalyticsError("--bootstrap must be a positive integer")
+    if args.cost_threshold_pct < 0:
+        raise AnalyticsError("--cost-threshold-pct must be non-negative")
+
+    with AnalysisStore(database) as store:
+        analysis = build_analysis(
+            store,
+            bootstrap_samples=args.bootstrap_samples,
+            seed=args.seed,
+            cost_threshold_pct=args.cost_threshold_pct,
+            sensitivity_samples=args.sensitivity_samples,
+        )
+        outcome = write_report(
+            analysis,
+            args.output_dir,
+            seed=args.seed,
+            bootstrap_samples=args.bootstrap_samples,
+            cost_threshold_pct=args.cost_threshold_pct,
+            generated_at=args.generated_at,
+        )
+    print(f"report written: {outcome.output_dir / 'report.md'}")
+    print(
+        f"groups={outcome.groups} lift_rows={outcome.lift_rows} "
+        f"comparisons={outcome.comparisons} mismatches={outcome.mismatches} "
+        f"model_comparisons={outcome.model_comparisons} "
+        f"quarantine_rows={outcome.quarantine_rows} "
+        f"seed={args.seed} bootstrap={args.bootstrap_samples}"
+    )
+    if args.strict_quality and outcome.mismatches:
+        print(
+            f"strict quality check failed: {outcome.mismatches} summary mismatches",
+            file=sys.stderr,
+        )
+        return 1
+    return 0
+
+
+def _add_report_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("database_path", type=Path, nargs="?")
+    parser.add_argument(
+        "--database",
+        "--db",
+        "--db-path",
+        "--database-path",
+        "--input-db",
+        dest="database_option",
+        type=Path,
+    )
+    parser.add_argument(
+        "--output-dir",
+        "--out-dir",
+        "--out",
+        "--output",
+        dest="output_dir",
+        type=Path,
+        default=_DEFAULT_REPORT_DIR,
+    )
+    parser.add_argument(
+        "--bootstrap",
+        "--bootstrap-samples",
+        "--iterations",
+        dest="bootstrap_samples",
+        type=int,
+        default=10_000,
+    )
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--sensitivity-bootstrap",
+        dest="sensitivity_samples",
+        type=int,
+        help=(
+            "bootstrap replicates per omitted task set for sensitivity "
+            "(default: min(1000, --bootstrap))"
+        ),
+    )
+    parser.add_argument(
+        "--cost-threshold-pct",
+        "--max-cost-increase-pct",
+        dest="cost_threshold_pct",
+        type=float,
+        default=25.0,
+        help="acceptable increase in cost per successful task (default: 25)",
+    )
+    parser.add_argument(
+        "--strict-quality",
+        action="store_true",
+        help="return exit code 1 when any summary metric mismatch is found",
+    )
+    parser.add_argument(
+        "--generated-at",
+        help="fixed ISO timestamp for manifest reproducibility testing",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="print pending schema migration changes without writing or reporting",
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -452,7 +735,111 @@ def build_parser() -> argparse.ArgumentParser:
         default=AdapterPolicy.REQUIRE.value,
     )
     evaluate.add_argument("--output", type=Path)
+    evaluate.add_argument(
+        "--records-dir",
+        type=Path,
+        help="write per-configuration case JSONL under <DIR>/<RUN_ID>/",
+    )
+    evaluate.add_argument(
+        "--run-id",
+        help="run directory name for --records-dir (default: UTC timestamp + random suffix)",
+    )
     evaluate.set_defaults(handler=_evaluate)
+
+    ingest = subparsers.add_parser(
+        "ingest",
+        help="ingest evaluate summaries and case JSONL into an analysis SQLite DB",
+    )
+    ingest.add_argument("input_dir", type=Path, nargs="?")
+    ingest.add_argument(
+        "--input-dir", "--input", dest="input_dir_option", type=Path
+    )
+    ingest.add_argument(
+        "--database",
+        "--db",
+        "--db-path",
+        "--database-path",
+        dest="database",
+        type=Path,
+        default=_DEFAULT_ANALYSIS_DATABASE,
+    )
+    ingest.add_argument("--batch-id")
+    ingest.add_argument("--json", action="store_true", help="print the summary as JSON")
+    ingest.add_argument(
+        "--fail-on-new-quarantine",
+        action="store_true",
+        help="exit 2 when this batch adds quarantine or conflict records",
+    )
+    ingest.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="print pending schema migration changes without ingesting",
+    )
+    ingest.set_defaults(handler=_ingest)
+
+    report = subparsers.add_parser(
+        "report",
+        aliases=["analyze"],
+        help="recompute metrics and write Markdown/CSV lift analysis",
+    )
+    _add_report_arguments(report)
+    report.set_defaults(handler=_report)
+
+    compare = subparsers.add_parser(
+        "compare",
+        help="write pairwise model quality/cost/p95 comparisons to report and CSV",
+    )
+    _add_report_arguments(compare)
+    compare.set_defaults(handler=_compare)
+
+    quarantine = subparsers.add_parser(
+        "quarantine", help="inspect isolated evaluation records"
+    )
+    quarantine_sub = quarantine.add_subparsers(
+        dest="quarantine_command", required=True
+    )
+    quarantine_list = quarantine_sub.add_parser(
+        "list", help="list quarantine/conflict issues with filters"
+    )
+    quarantine_list.add_argument("database_path", type=Path, nargs="?")
+    quarantine_list.add_argument(
+        "--database",
+        "--db",
+        "--db-path",
+        dest="database_option",
+        type=Path,
+    )
+    quarantine_list.add_argument(
+        "--reason-code",
+        "--reason",
+        dest="reason_codes",
+        action="append",
+        help="filter by exact reason code; repeat for multiple codes",
+    )
+    quarantine_list.add_argument(
+        "--source-file",
+        "--source",
+        dest="source_file",
+        help="filter by substring of the recorded source file path",
+    )
+    quarantine_list.add_argument("--limit", type=int, default=20)
+    quarantine_list.add_argument("--json", action="store_true")
+    quarantine_list.set_defaults(handler=_quarantine_list)
+
+    migrate = subparsers.add_parser(
+        "migrate", help="inspect or apply analysis schema migrations"
+    )
+    migrate.add_argument(
+        "--database",
+        "--db",
+        "--db-path",
+        dest="database",
+        type=Path,
+        default=_DEFAULT_ANALYSIS_DATABASE,
+    )
+    migrate.add_argument("--dry-run", action="store_true")
+    migrate.add_argument("--json", action="store_true")
+    migrate.set_defaults(handler=_migrate)
 
     show = subparsers.add_parser("show", help="print one skill record as JSON")
     show.add_argument("name")
@@ -488,6 +875,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return int(args.handler(args))
-    except (LifecycleError, ValidationError, OSError) as exc:
+    except (LifecycleError, ValidationError, OSError, sqlite3.Error) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
