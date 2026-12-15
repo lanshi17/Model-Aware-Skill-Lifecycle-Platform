@@ -52,12 +52,38 @@ git clone https://github.com/lanshi17/Model-Aware-Skill-Lifecycle-Platform.git
 cd Model-Aware-Skill-Lifecycle-Platform
 uv sync
 
+# 可选：安装为全局命令，之后可直接运行 skill-lifecycle
+uv tool install --editable .
+
 # 验证内置的真实样例 Skill
 uv run skill-lifecycle validate skills/medical-literature
 
 # 生成自包含 HTML 看板
 uv run skill-lifecycle visualize --output .skill-lifecycle/dashboard.html
 ```
+
+## 全新机器一键初始化
+
+仓库自带 `scripts/bootstrap.sh`，会在仓库根目录创建 `.skill-lifecycle/` 运行态。已被平台接管的技能库克隆到新机器后，默认执行即可完成初始化：
+
+```bash
+git clone https://github.com/lanshi17/Model-Aware-Skill-Lifecycle-Platform.git
+cd Model-Aware-Skill-Lifecycle-Platform
+git clone <skills-library-url> ~/.agents/skills
+
+# 安装 CLI、扫描克隆的技能库、发布初始候选、安装 hook、链接 Agent 根、发现并审计
+scripts/bootstrap.sh
+
+# 自定义 reviewer
+scripts/bootstrap.sh --reviewer YOUR_NAME
+```
+
+行为说明：
+
+- 首次初始化（registry 不存在或为空）会自动审批本次 `sync --apply` 暂存的候选，使已接管技能库在克隆后直接恢复为 released 并分发到已安装的 Agent 根。
+- registry 已有记录时，默认只暂存变更；后续变更仍需显式 `approve`，或用 `--approve` 让脚本审批本次暂存候选。
+- 使用 `--no-approve`（或 `--stage-only`）可在首次初始化时也保留人工审批门禁。
+- 自动审批记录的 reviewer 默认为 `$SKILL_LIFECYCLE_REVIEWER` 或 `$USER`。
 
 接管你现有的技能库（默认 `~/.agents/skills/`）：
 

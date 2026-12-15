@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+# Bootstrap the Model-Aware Skill Lifecycle CLI and installed-skill library.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
+
+skills_root="${SKILL_LIFECYCLE_SKILLS_ROOT:-$HOME/.agents/skills}"
+reviewer="${SKILL_LIFECYCLE_REVIEWER:-${USER:-$(id -un)}}"
+approve_mode=auto # auto: approve only on an empty/new registry; always; never
+install_cli=1
+
+usage() {
+  cat <<'EOF'
+Usage: scripts/bootstrap.sh [OPTIONS]
+
+Install the skill-lifecycle CLI, create the managed skills root, scan installed
+skills into pending candidates, install the read hook, and link released skills
+into the Claude / Codex / OpenCode agent roots.
+
+On a new machine with an already-managed skills library cloned to the skills
+root, the first run publishes the imported candidates automatically. Subsequent
+runs stage changes as pending unless --approve is passed.
+
+Options:
+  --skills-root DIR   Managed skills root (default: $SKILL_LIFECYCLE_SKILLS_ROOT or ~/.agents/skills)
+  --approve           Auto-approve candidates staged by this run even when the
+                      registry already has records
+  --no-approve        Never auto-approve; leave staged candidates pending
+  --reviewer NAME     Reviewer recorded for auto-approval
+                      (default: $SKILL_LIFECYCLE_REVIEWER or $USER)
+  --no-install        Do not install/update the global CLI; use an existing one
+                      or `uv run skill-lifecycle`
+  -h, --help          Show this help
+
+Runtime state (registry, Git repo, dashboard) is created in the repository root
+under .skill-lifecycle/.
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --skills-root)
+      [[ $# -ge 2 ]] || { echo "error: --skills-root requires a directory" >&2; exit 2; }
+      skills_root="$2"
+      shift 2
+      ;;
+    --approve)
+      approve_mode=always
+      shift
+      ;;
+    --no-approve|--stage-only)
+      approve_mode=never
+      shift
+      ;;
+    --reviewer)
+      [[ $# -ge 2 ]] || { echo "error: --reviewer requires a name" >&2; exit 2; }
+      reviewer="$2"
+      shift 2
+      ;;
+    --no-install)
+      install_cli=0
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "error: unknown option $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+find_uv() {
+  if command -v uv >/dev/null 2>&1; then
+    return 0
+  fi
+  local candidate
+  for candidate in "$HOME/.local/bin/uv" "${XDG_BIN_HOME:-$HOME/.local/bin}/uv"; do
+    if [[ -x "$candidate" ]]; then
+      export PATH="$(dirname -- "$candidate"):$PATH"
+      return 0
+    fi
+  done
+  return 1
+}
+
+if [[ "$install_cli" -eq 1 ]]; then
+  if ! find_uv; then
+    if ! command -v curl >/dev/null 2>&1; then
+      echo "error: uv is not installed and curl is unavailable; install uv first" >&2
+      exit 1
+    fi
+    echo "uv not found; installing via https://astral.sh/uv/install.sh" >&2
+    curl -LsSf https://astral.sh/uv/install.sh | sh >&2
+    export PATH="$HOME/.local/bin:$PATH"
+    command -v uv >/dev/null 2>&1 || {
+      echo "error: uv installation did not add uv to PATH" >&2
+      exit 1
+    }
+  fi
+
+  uv tool install --force --editable "$REPO_ROOT"
+  tool_bin="$(uv tool dir --bin)"
+  case ":$PATH:" in
+    *":$tool_bin:"*) ;;
+    *)
+      echo "note: add $tool_bin to your PATH to use 'skill-lifecycle' in new shells" >&2
+      echo "      export PATH=\"$tool_bin:\$PATH\"" >&2
+      ;;
+  esac
+  export PATH="$tool_bin:$PATH"
+fi
+
+if command -v skill-lifecycle >/dev/null 2>&1; then
+  cli=(skill-lifecycle)
+elif command -v uv >/dev/null 2>&1; then
+  cli=(uv run --project "$REPO_ROOT" skill-lifecycle)
+else
+  echo "error: skill-lifecycle is not installed and uv is unavailable" >&2
+  exit 1
+fi
+
+mkdir -p "$skills_root"
+cd "$REPO_ROOT"
+
+registry_empty=0
+if [[ ! -f .skill-lifecycle/registry.db ]] \
+  || [[ "$("${cli[@]}" list --all)" == "no skills registered" ]]; then
+  registry_empty=1
+fi
+
+"${cli[@]}" sync --dry-run --json --skills-root "$skills_root"
+
+sync_output="$("${cli[@]}" sync --apply --json --skills-root "$skills_root")"
+printf '%s\n' "$sync_output"
+
+should_approve=0
+case "$approve_mode" in
+  always) should_approve=1 ;;
+  never) should_approve=0 ;;
+  auto) should_approve="$registry_empty" ;;
+esac
+
+if [[ "$should_approve" -eq 1 ]]; then
+  if command -v python3 >/dev/null 2>&1; then
+    python_bin="python3"
+  elif command -v uv >/dev/null 2>&1; then
+    python_bin="$(uv python find --no-project)"
+  else
+    echo "error: --approve requires python3 or uv to parse staged candidates" >&2
+    exit 1
+  fi
+
+  staged="$(
+    printf '%s\n' "$sync_output" | "$python_bin" -c '
+import json
+import sys
+
+for item in json.load(sys.stdin).get("imported", []):
+    if item.get("status") == "pending":
+        print(item["skill"] + "\t" + item["version"])
+'
+  )" || { echo "error: could not parse sync output" >&2; exit 1; }
+
+  while IFS=$'\t' read -r name version; do
+    [[ -n "$name" ]] || continue
+    "${cli[@]}" approve "$name" "$version" \
+      --reviewer "$reviewer" --reason "initial import from installed skills"
+  done <<< "$staged"
+fi
+
+"${cli[@]}" events install-hook --json
+"${cli[@]}" agents sync --json --skills-root "$skills_root"
+"${cli[@]}" discover --json --skills-root "$skills_root"
+"${cli[@]}" audit --json --skills-root "$skills_root"
