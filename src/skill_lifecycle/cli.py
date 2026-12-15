@@ -73,6 +73,7 @@ from skill_lifecycle.installed import (
     SyncResult,
     sync_installed,
 )
+from skill_lifecycle.library_bootstrap import install_library_bootstrap
 from skill_lifecycle.merge import MergeOutcome, MergeService, SplitOutcome
 from skill_lifecycle.optimization import (
     OptimizationError,
@@ -478,6 +479,24 @@ def _events_install_hook(args: argparse.Namespace) -> int:
         print(json.dumps({"hook": str(destination)}, indent=2, sort_keys=True))
     else:
         print(f"hook installed: {destination}")
+    return 0
+
+
+def _library_install_bootstrap(args: argparse.Namespace) -> int:
+    destination = install_library_bootstrap(
+        skills_root=args.skills_root,
+        destination=args.destination,
+    )
+    if args.json:
+        print(
+            json.dumps(
+                {"bootstrap": str(destination)},
+                indent=2,
+                sort_keys=True,
+            )
+        )
+    else:
+        print(f"bootstrap installed: {destination}")
     return 0
 
 
@@ -2644,6 +2663,30 @@ def build_parser() -> argparse.ArgumentParser:
     events_install.add_argument("--hook-dest", type=Path)
     events_install.add_argument("--json", action="store_true")
     events_install.set_defaults(handler=_events_install_hook)
+
+    library_parser = subparsers.add_parser(
+        "library",
+        help="manage the self-bootstrapping launcher committed in the skills library",
+    )
+    library_sub = library_parser.add_subparsers(
+        dest="library_command", required=True
+    )
+    library_install = library_sub.add_parser(
+        "install-bootstrap",
+        help="install or refresh the platform-managed library bootstrap script",
+    )
+    library_install.add_argument(
+        "--skills-root",
+        type=Path,
+        help="default: $SKILL_LIFECYCLE_SKILLS_ROOT or ~/.agents/skills",
+    )
+    library_install.add_argument(
+        "--destination",
+        type=Path,
+        help="default: <skills-root>/bootstrap.sh",
+    )
+    library_install.add_argument("--json", action="store_true")
+    library_install.set_defaults(handler=_library_install_bootstrap)
 
     search_parser = subparsers.add_parser(
         "search", help="BM25 search over installed skills (skill-router compatible)"

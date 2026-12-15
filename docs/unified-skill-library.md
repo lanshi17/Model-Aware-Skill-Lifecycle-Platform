@@ -241,6 +241,26 @@ scripts/bootstrap.sh --no-approve
 `bootstrap.sh` 在 repository 根的 `.skill-lifecycle/` 下保存 registry、Git repo 和
 看板。registry 已有记录时默认不再自动审批，除非显式传 `--approve`。
 
+平台会把可移植的技能库自举脚本写入 `<skills-root>/bootstrap.sh`，并随平台
+`bootstrap.sh` 自动刷新；也可手动执行：
+
+```bash
+skill-lifecycle library install-bootstrap --skills-root ~/.agents/skills --json
+```
+
+只拉取技能库、尚未安装平台的新机器可直接在技能库根目录运行：
+
+```bash
+git clone <skills-library-url> ~/.agents/skills
+cd ~/.agents/skills
+./bootstrap.sh
+```
+
+该脚本默认把平台克隆到 `~/.local/share/skill-lifecycle-platform`（可用
+`SKILL_LIFECYCLE_PLATFORM_DIR` / `SKILL_LIFECYCLE_PLATFORM_URL` 覆盖），然后调用平台
+仓库的 `scripts/bootstrap.sh --skills-root <技能库根目录>` 完成安装、首次发布、
+hook 与 Agent 链接恢复。
+
 ## 5. 自动化与 CI
 
 ```bash

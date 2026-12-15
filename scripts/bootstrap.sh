@@ -127,6 +127,8 @@ fi
 mkdir -p "$skills_root"
 cd "$REPO_ROOT"
 
+"${cli[@]}" library install-bootstrap --skills-root "$skills_root" --json
+
 registry_empty=0
 if [[ ! -f .skill-lifecycle/registry.db ]] \
   || [[ "$("${cli[@]}" list --all)" == "no skills registered" ]]; then

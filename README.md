@@ -85,6 +85,12 @@ scripts/bootstrap.sh --reviewer YOUR_NAME
 - 使用 `--no-approve`（或 `--stage-only`）可在首次初始化时也保留人工审批门禁。
 - 自动审批记录的 reviewer 默认为 `$SKILL_LIFECYCLE_REVIEWER` 或 `$USER`。
 
+平台统一管理技能库自举脚本：`scripts/bootstrap.sh` 会调用
+`skill-lifecycle library install-bootstrap` 把可移植启动器写入
+`<skills-root>/bootstrap.sh`（手动刷新可运行
+`uv run skill-lifecycle library install-bootstrap --skills-root ~/.agents/skills`）。
+如果新机器只拉取了技能库，可在技能库根目录直接运行 `./bootstrap.sh`，它会自动克隆本平台并执行上述初始化。
+
 接管你现有的技能库（默认 `~/.agents/skills/`）：
 
 ```bash
