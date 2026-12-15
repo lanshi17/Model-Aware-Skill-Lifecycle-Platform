@@ -33,3 +33,6 @@ htmlcov/
 .hypothesis/
 .tox/
 .nox/
+
+# Generated evaluation analytics outputs
+/artifacts/
