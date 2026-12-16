@@ -85,6 +85,7 @@ Claude Code · Codex · OpenCode · AgentScope · 其他兼容 Agent；Agent Ski
 | Layer 2 · EnvOpt | **按设计不接入主链路**：源码已作为子模块内置在 `third_party/microsoft-agentopt/EnvOpt` |
 | Layer 3 · Claude / Codex / OpenCode / AgentScope | **已实现技能根管理**：运行态 profile、技能根发现与 symlink 同步；真实执行仍由外部 harness 提供 |
 | Layer 3 · MCP / Tools | **通过外部运行时复用**：仓库不内置 MCP 客户端或工具执行器，只保留 harness 协议边界 |
+| 全自动事件驱动 | **已实现**：`InotifyWatcher` 监听技能库变化，`AutomationEngine` 自动执行同步、审批策略、回填、Agent 链接与可选候选评估 |
 
 ## 实机演示
 
@@ -100,7 +101,7 @@ Claude Code · Codex · OpenCode · AgentScope · 其他兼容 Agent；Agent Ski
 | 能力域 | 说明 | 常用命令 |
 | --- | --- | --- |
 | 统一技能库 | 扫描 `~/.agents/skills/`，把安装变化写入事件账本并暂存为 pending candidate；`list --json` 提供脚本可读的完整记录 | `sync --dry-run` / `sync --apply` / `list --json` |
-| 发布与回滚 | 候选必须经独立审批才发布；回滚保留历史与审计记录；退役不删除内容 | `approve` / `rollback` / `retire` / `diff` |
+| 发布与回滚 | 手动模式必须经独立审批；自动化模式使用配置的 reviewer 策略；回滚保留历史与审计记录；退役不删除内容 | `approve` / `rollback` / `retire` / `diff` |
 | 多 Agent 分发 | 向 Claude Code、Codex、OpenCode、AgentScope 等已存在技能根链接 active 且已 release 的技能，自动清理悬空链接 | `agents status` / `agents sync` |
 | 自动发现与审计 | 发现中心库、Agent 根中的 managed / linked / unmanaged / broken / duplicate 技能；检查内容漂移、链接、hook、账本与遗留工件 | `discover` / `audit --strict` |
 | 检索与用量 | BM25 检索可融合 usage signals；事件账本记录 `read` / `search` / 生命周期变化；多设备共享账本支持环境变量或技能库内 `.skill-registry-shared/` 自动发现，拉取后由 post-merge hook 自动刷新；`events sync` 回补并提交推送分片，并按 `<!-- skill-registry:usage:start/end -->` 标记刷新 README 使用统计与 `assets/dashboard.svg`，`events install-timer` 安装定时同步；支持旧 usage 迁移 | `search` / `usage report` / `usage migrate` / `events share` / `events sync` / `events install-timer` |
@@ -108,6 +109,7 @@ Claude Code · Codex · OpenCode · AgentScope · 其他兼容 Agent；Agent Ski
 | 资产与工作流 | Skill / Workflow / Model 注册表、Git 内容仓库与版本 tag、Core+Adapter 解析、merge/split 计划与依赖校验 | `workflow` / `model` / `merge` / `split` |
 | 执行与进化 | 外部 harness 回放、六配置模型升级比较、优化器 subprocess 协议、trace payload 持久化；优化结果只写 pending candidate | `evaluate` / `optimize` |
 | 进化编排 | 统一调用 SkillOpt / SkillOpt-Sleep / SkillLens / Resource2Skill / EvalOpt 外部适配器，记录实验、审批与发布 | `evolution optimize` / `analyze` / `generate` / `optimize-evaluator` / `decide` |
+| 事件驱动自动化 | inotify 监听 `~/.agents/skills/`；自动 sync → 审批策略 → 回填中心库 → Agent 链接；支持可选外部候选评估门禁 | `automation run` / `watch` / `install-service` |
 | 评估分析 | 评估记录 ingest、隔离与冲突检测、同模型 lift、跨模型 quality/cost/p95、bootstrap、敏感性与报告 | `ingest` / `report` / `compare` |
 
 ## 快速开始
@@ -170,6 +172,33 @@ uv run skill-registry evolution decide <experiment-id> --reviewer <name>
 仍由外部提供；`skill-registry` 负责 JSON 协议、实验记录、候选校验、回放评估、审批与发布。
 详见 [docs/evolution-orchestrator.md](docs/evolution-orchestrator.md)。
 
+## 全自动事件驱动
+
+`skill-registry automation` 提供事件驱动的自动闭环：
+
+```bash
+# 执行一次同步/审批/回填/Agent 链接
+skill-registry automation run --json
+
+# 监听文件系统事件，持续自动协调
+skill-registry automation watch --json
+
+# 安装并启用 systemd 用户服务（也由 scripts/bootstrap.sh 默认安装）
+skill-registry automation install-service --json
+```
+
+自动化周期执行：
+
+1. 通过 Linux inotify 递归监听 `--skills-root`（忽略 `.git`、`.archive`、共享账本目录等）。
+2. 扫描已安装技能变化并暂存 pending candidate。
+3. 默认使用 `skill-registry-automation` reviewer 执行自动审批策略；可用 `--no-auto-approve` 恢复人工审批门禁。
+4. 删除已安装技能目录时默认自动退役；可用 `--no-auto-retire` 关闭。
+5. 将 released 内容回填到中心技能库目录，并执行 `agents sync` 维护 Claude/Codex/OpenCode/AgentScope 链接。
+6. 可选 `--candidate-evaluator-command "CMD"` 在审批前调用外部候选评估器：stdin 接收 JSON 请求，stdout 返回 `{"approved": true|false, "reason": "..."}`；失败或未通过会阻止/拒绝发布。
+
+所有自动动作均可通过 `--no-materialize`、`--no-sync-agents` 等开关拆解；完整评估协议见
+[docs/evolution-orchestrator.md](docs/evolution-orchestrator.md)。
+
 ## 全新机器一句话安装
 
 新电脑只需运行一条命令：自动克隆平台与技能库、安装 `skill-registry` CLI、读取 hook、Agent 链接和定时同步 timer，并完成首次发布：
@@ -178,7 +207,7 @@ uv run skill-registry evolution decide <experiment-id> --reviewer <name>
 curl -fsSL https://raw.githubusercontent.com/lanshi17/SkillRegistry/master/scripts/install.sh | bash
 ```
 
-默认安装平台到 `~/.local/share/skill-registry-platform`、技能库到 `~/.agents/skills`。可用环境变量 `SKILL_REGISTRY_PLATFORM_DIR` / `SKILL_REGISTRY_SKILLS_ROOT` / `SKILL_REGISTRY_SKILLS_REPO` 覆盖路径与仓库地址；需要传参时用 `| bash -s -- --reviewer YOUR_NAME`（`--no-sync-timer` 可关闭定时器）。
+默认安装平台到 `~/.local/share/skill-registry`、技能库到 `~/.agents/skills`。可用环境变量 `SKILL_REGISTRY_PLATFORM_DIR` / `SKILL_REGISTRY_SKILLS_ROOT` / `SKILL_REGISTRY_SKILLS_REPO` 覆盖路径与仓库地址；需要传参时用 `| bash -s -- --reviewer YOUR_NAME`（`--no-sync-timer` 可关闭定时器）。
 
 ## 仓库内手动初始化
 
@@ -199,7 +228,7 @@ scripts/bootstrap.sh --reviewer YOUR_NAME
 行为说明：
 
 - 首次初始化（registry 不存在或为空）会自动审批本次 `sync --apply` 暂存的候选，使已接管技能库在克隆后直接恢复为 released 并分发到已安装的 Agent 根。
-- registry 已有记录时，默认只暂存变更；后续变更仍需显式 `approve`，或用 `--approve` 让脚本审批本次暂存候选。
+- registry 已有记录时，脚本默认只暂存本次变更；事件驱动 automation 服务启用后，后续变更由配置的自动审批策略处理，也可用 automation 的 `--no-auto-approve` 保留人工门禁。
 - 使用 `--no-approve`（或 `--stage-only`）可在首次初始化时也保留人工审批门禁。
 - 自动审批记录的 reviewer 默认为 `$SKILL_REGISTRY_REVIEWER` 或 `$USER`。
 

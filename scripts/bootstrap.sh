@@ -12,6 +12,7 @@ approve_mode=auto # auto: approve only on an empty/new registry; always; never
 install_cli=1
 sync_library_repo=1
 install_sync_timer=1
+install_automation_service=1
 
 usage() {
   cat <<'EOF'
@@ -34,6 +35,7 @@ Options:
   --skills-root DIR   Managed skills root (default: $SKILL_REGISTRY_SKILLS_ROOT or ~/.agents/skills)
   --no-repo-sync      Do not pull/commit/push the skill library Git repository
   --no-sync-timer     Do not install the systemd user timer for periodic ledger sync
+  --no-automation-service  Do not install the event-driven automation service
   --approve           Auto-approve candidates staged by this run even when the
                       registry already has records
   --no-approve        Never auto-approve; leave staged candidates pending
@@ -77,9 +79,13 @@ while [[ $# -gt 0 ]]; do
        shift
        ;;
      --no-sync-timer)
-       install_sync_timer=0
-       shift
-       ;;
+      install_sync_timer=0
+      shift
+      ;;
+    --no-automation-service)
+      install_automation_service=0
+      shift
+      ;;
     -h|--help)
       usage
       exit 0
@@ -214,6 +220,12 @@ for item in json.load(sys.stdin).get("imported", []):
 fi
 
  "${cli[@]}" events install-hook --json
+if [[ "$install_automation_service" -eq 1 ]]; then
+  "${cli[@]}" automation install-service \
+    --skills-root "$skills_root" \
+    --reviewer "$reviewer" \
+    --json
+fi
  "${cli[@]}" agents sync --json --skills-root "$skills_root"
 "${cli[@]}" discover --json --skills-root "$skills_root"
 "${cli[@]}" audit --json --skills-root "$skills_root"

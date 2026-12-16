@@ -34,6 +34,7 @@ from skill_registry.analytics.store import AnalysisStore, plan_migration
 from skill_registry.audit import AuditReport, build_audit_report
 from skill_registry.cli_extension import (
     add_agentopt_commands,
+    add_automation_commands,
     add_evolution_commands,
     add_runtime_commands,
 )
@@ -3165,6 +3166,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_evolution_commands(subparsers)
     add_agentopt_commands(subparsers)
     add_runtime_commands(subparsers)
+    add_automation_commands(subparsers)
 
     return parser
 

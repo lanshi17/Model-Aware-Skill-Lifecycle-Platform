@@ -31,6 +31,29 @@
 git submodule update --init --recursive --depth 1
 ```
 
+## 1.2 全自动事件驱动
+
+`skill-registry automation watch` 使用 Linux inotify 递归监听技能库根目录（忽略 `.git`、`.archive`、`__pycache__` 与共享账本目录）。检测到文件系统变化并完成去抖后，`AutomationEngine.run_cycle()` 依次执行：
+
+1. `sync_installed(..., apply=True)`：扫描安装技能变化，写入事件账本并暂存 pending candidate。
+2. 自动退役：`skill.removed` 对应的 active 技能会自动标记 retired（`--no-auto-retire` 关闭）。
+3. 审批策略：默认 reviewer 为 `skill-registry-automation`，自动审批 pending candidate（`--no-auto-approve` 关闭）；如果配置了候选评估器，则先运行评估器再决定通过或拒绝。
+4. 回填：将 active released 内容写入 `--skills-root/<name>/`，并记录 `skill.changed` 事件，避免下次扫描重复检测（`--no-materialize` 关闭）。
+5. Agent 链接：执行 `agents sync` 维护 Claude/Codex/OpenCode/AgentScope 符号链接（`--no-sync-agents` 关闭）。
+
+事件驱动服务：
+
+```bash
+skill-registry automation install-service --json
+systemctl --user status skill-registry-automation.service
+```
+
+候选评估器协议（可选）：
+
+- 命令通过 stdin 接收 JSON：`asset_kind`, `asset_name`, `base_version`, `candidate_version`, `base_files`, `candidate_files`, `metadata`。
+- stdout 必须返回 JSON：`{"approved": true|false, "reason": "..."}`。
+- 非零退出、超时、无输出、非 JSON 或缺少布尔 `approved` 都视为评估失败：候选保持 pending，周期报告记录错误。
+
 ## 2. 实验账本
 
 实验记录默认保存在 `.skill-registry/experiments.db`（`--experiments-db` 可覆盖）。

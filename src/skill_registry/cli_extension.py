@@ -5,8 +5,10 @@ from __future__ import annotations
 import argparse
 import json
 import shlex
+import sys
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -20,9 +22,16 @@ from skill_registry.agentopt import (
     SkillOptSleepOptimizer,
     component_specs,
 )
+from skill_registry.automation import (
+    AutomationEngine,
+    AutomationPolicy,
+    AutomationReport,
+    run_watch_loop,
+)
 from skill_registry.domain.errors import LifecycleError
 from skill_registry.domain.model import ModelProfile
 from skill_registry.domain.revision import ValidationOutcome
+from skill_registry.events import default_skills_root
 from skill_registry.evolution import (
     EvolutionError,
     EvolutionExperiment,
@@ -35,6 +44,7 @@ from skill_registry.runtimes import builtin_runtimes, runtime_by_id
 from skill_registry.storage.experiments import SqliteExperimentStore
 from skill_registry.storage.git import GitContentStore
 from skill_registry.storage.sqlite import SqliteMetadataRegistry
+from skill_registry.timers import install_automation_service
 from skill_registry.usage import SkillUsageStats, build_usage_report
 
 _DEFAULT_REPO = Path(".skill-registry/repo")
@@ -344,6 +354,119 @@ def _evolution_decide(args: argparse.Namespace) -> int:
     return 0
 
 
+def _automation_policy(args: argparse.Namespace) -> AutomationPolicy:
+    evaluator = (
+        None
+        if args.candidate_evaluator_command is None
+        else tuple(shlex.split(args.candidate_evaluator_command))
+    )
+    return AutomationPolicy(
+        reviewer=args.reviewer,
+        auto_approve=not args.no_auto_approve,
+        auto_retire=not args.no_auto_retire,
+        materialize=not args.no_materialize,
+        sync_agents=not args.no_sync_agents,
+        evaluator_command=evaluator,
+        evaluator_timeout_seconds=args.evaluator_timeout,
+    )
+
+
+def _automation_engine(args: argparse.Namespace) -> AutomationEngine:
+    skills_root = (
+        default_skills_root()
+        if args.skills_root is None
+        else args.skills_root.expanduser()
+    )
+    return AutomationEngine(
+        skills_root,
+        args.repo,
+        args.database,
+        _automation_policy(args),
+    )
+
+
+def _print_automation_report(
+    report: AutomationReport, *, as_json: bool, stream: Any | None = None
+) -> None:
+    if as_json:
+        print(
+            json.dumps(asdict(report), sort_keys=True),
+            file=stream,
+            flush=True,
+        )
+        return
+    agents = report.agents
+    linked = 0 if agents is None else sum(len(root.linked) for root in agents.roots)
+    print(
+        f"scanned={report.scanned} valid={report.valid} invalid={report.invalid} "
+        f"staged={len(report.staged)} approved={len(report.approved)} "
+        f"retired={len(report.retired)} materialized={len(report.materialized)} "
+        f"linked={linked} errors={len(report.errors)} dry_run={report.dry_run}",
+        file=stream,
+        flush=True,
+    )
+    for error in report.errors:
+        print(f"automation error: {error}", file=sys.stderr)
+
+
+def _automation_run(args: argparse.Namespace) -> int:
+    report = _automation_engine(args).run_cycle(dry_run=args.dry_run)
+    _print_automation_report(report, as_json=args.json)
+    return 1 if report.errors else 0
+
+
+def _automation_watch(args: argparse.Namespace) -> int:
+    engine = _automation_engine(args)
+
+    def emit(report: AutomationReport) -> None:
+        _print_automation_report(report, as_json=args.json)
+
+    run_watch_loop(
+        engine,
+        debounce_seconds=args.debounce,
+        max_cycles=args.max_cycles,
+        on_report=emit,
+    )
+    return 0
+
+
+def _automation_install_service(args: argparse.Namespace) -> int:
+    cwd = Path.cwd().resolve()
+    skills_root = (
+        default_skills_root()
+        if args.skills_root is None
+        else args.skills_root.expanduser()
+    )
+    repo = (
+        args.repo
+        if args.repo.is_absolute()
+        else (cwd / args.repo).resolve()
+    )
+    database = (
+        args.database
+        if args.database.is_absolute()
+        else (cwd / args.database).resolve()
+    )
+    report = install_automation_service(
+        skills_root=skills_root,
+        repo=repo,
+        database=database,
+        reviewer=args.reviewer,
+        evaluator_command=args.candidate_evaluator_command,
+        evaluator_timeout=args.evaluator_timeout,
+        executable=args.executable,
+        unit_dir=args.unit_dir,
+        enable=not args.no_enable,
+    )
+    if args.json:
+        print(json.dumps(asdict(report), indent=2, sort_keys=True))
+    else:
+        print(f"service={report.service} enabled={report.enabled}")
+    for note in report.notes:
+        print(f"note: {note}", file=sys.stderr)
+    return 0
+
+
 def _agentopt_list(args: argparse.Namespace) -> int:
     specs = component_specs()
     if args.json:
@@ -545,3 +668,59 @@ def add_evolution_commands(subparsers: Any) -> None:
     decide_parser.add_argument("--json", action="store_true")
     _add_storage_arguments(decide_parser)
     decide_parser.set_defaults(handler=_evolution_decide)
+
+
+def add_automation_commands(subparsers: Any) -> None:
+    parser = subparsers.add_parser(
+        "automation",
+        help="event-driven automatic skill library reconciliation",
+    )
+    sub = parser.add_subparsers(dest="automation_command", required=True)
+
+    def add_common(command: argparse.ArgumentParser) -> None:
+        command.add_argument("--skills-root", type=Path)
+        command.add_argument("--repo", type=Path, default=_DEFAULT_REPO)
+        command.add_argument("--database", type=Path, default=_DEFAULT_DATABASE)
+        command.add_argument(
+            "--reviewer", default="skill-registry-automation"
+        )
+        command.add_argument("--no-auto-approve", action="store_true")
+        command.add_argument("--no-auto-retire", action="store_true")
+        command.add_argument("--no-materialize", action="store_true")
+        command.add_argument("--no-sync-agents", action="store_true")
+        command.add_argument("--candidate-evaluator-command")
+        command.add_argument("--evaluator-timeout", type=float, default=600.0)
+        command.add_argument("--json", action="store_true")
+
+    run_parser = sub.add_parser(
+        "run", help="run one event-driven reconciliation cycle"
+    )
+    add_common(run_parser)
+    run_parser.add_argument("--dry-run", action="store_true")
+    run_parser.set_defaults(handler=_automation_run)
+
+    watch_parser = sub.add_parser(
+        "watch", help="watch for filesystem events and reconcile automatically"
+    )
+    add_common(watch_parser)
+    watch_parser.add_argument("--debounce", type=float, default=0.25)
+    watch_parser.add_argument("--max-cycles", type=int)
+    watch_parser.set_defaults(handler=_automation_watch)
+
+    service_parser = sub.add_parser(
+        "install-service",
+        help="install and enable the event-driven systemd user service",
+    )
+    service_parser.add_argument("--skills-root", type=Path)
+    service_parser.add_argument("--repo", type=Path, default=_DEFAULT_REPO)
+    service_parser.add_argument("--database", type=Path, default=_DEFAULT_DATABASE)
+    service_parser.add_argument(
+        "--reviewer", default="skill-registry-automation"
+    )
+    service_parser.add_argument("--candidate-evaluator-command")
+    service_parser.add_argument("--evaluator-timeout", type=float, default=600.0)
+    service_parser.add_argument("--executable")
+    service_parser.add_argument("--unit-dir", type=Path)
+    service_parser.add_argument("--no-enable", action="store_true")
+    service_parser.add_argument("--json", action="store_true")
+    service_parser.set_defaults(handler=_automation_install_service)

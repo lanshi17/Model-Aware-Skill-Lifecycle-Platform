@@ -19,6 +19,7 @@ from skill_registry.ports import ContentStore, MetadataRegistry
 from skill_registry.service import SkillService
 from skill_registry.spec.bundle import parse_skill_bundle
 from skill_registry.spec.filesystem import load_skill_directory
+from skill_registry.storage.git import NothingToCommitError
 from skill_registry.storage.records import SkillRecord
 
 
@@ -342,6 +343,10 @@ def _stage_changes(
                 proposed_by="installed-sync",
                 allow_extensions=True,
             )
+        except NothingToCommitError:
+            # The installed content matches the already-released bundle; the
+            # ledger change event is still enough to converge previous state.
+            continue
         except LifecycleError as exc:
             errors.append(f"{skill.name}: {exc}")
             events.append(
