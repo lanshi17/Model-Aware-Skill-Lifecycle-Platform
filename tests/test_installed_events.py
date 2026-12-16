@@ -11,15 +11,15 @@ from typing import Any
 
 import pytest
 
-from skill_lifecycle.cli import main
-from skill_lifecycle.events import (
+from agent_opt.cli import main
+from agent_opt.events import (
     EventKind,
     EventLedger,
     LifecycleEvent,
     default_skills_root,
     summarize_events,
 )
-from skill_lifecycle.installed import content_hash, sync_installed
+from agent_opt.installed import content_hash, sync_installed
 
 _ROOT = Path(__file__).resolve().parents[1]
 
@@ -54,11 +54,11 @@ def _last_json(capsys: pytest.CaptureFixture[str]) -> Any:
 def test_default_skills_root_prefers_env_then_home(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.delenv("SKILL_LIFECYCLE_SKILLS_ROOT", raising=False)
+    monkeypatch.delenv("AGENT_OPT_SKILLS_ROOT", raising=False)
     assert default_skills_root() == Path.home() / ".agents" / "skills"
 
     custom = Path("/tmp/custom-agents-skills")
-    monkeypatch.setenv("SKILL_LIFECYCLE_SKILLS_ROOT", str(custom))
+    monkeypatch.setenv("AGENT_OPT_SKILLS_ROOT", str(custom))
     assert default_skills_root() == custom
 
 
@@ -85,7 +85,7 @@ def test_sync_emits_added_changed_removed_and_invalid_events(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = tmp_path / "skills"
-    ledger_path = tmp_path / ".skill-lifecycle.jsonl"
+    ledger_path = tmp_path / ".agent-opt.jsonl"
     alpha = _write_skill(root, "alpha")
     _write_skill(root, "beta")
 
@@ -162,7 +162,7 @@ def test_sync_dry_run_previews_without_writing(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = tmp_path / "skills"
-    ledger_path = tmp_path / ".skill-lifecycle.jsonl"
+    ledger_path = tmp_path / ".agent-opt.jsonl"
     _write_skill(root, "alpha")
 
     assert (
@@ -190,7 +190,7 @@ def test_sync_apply_stages_pending_candidates_with_version_bump(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = tmp_path / "skills"
-    ledger_path = tmp_path / ".skill-lifecycle.jsonl"
+    ledger_path = tmp_path / ".agent-opt.jsonl"
     repo = tmp_path / "repo"
     database = tmp_path / "registry.db"
     alpha = _write_skill(root, "alpha")
@@ -253,8 +253,8 @@ def test_sync_uses_env_default_root_and_sample_skill(
     root.mkdir()
     shutil.copytree(_ROOT / "skills" / "medical-literature", root / "medical-literature")
     ledger_path = tmp_path / "env-events.jsonl"
-    monkeypatch.setenv("SKILL_LIFECYCLE_SKILLS_ROOT", str(root))
-    monkeypatch.setenv("SKILL_LIFECYCLE_EVENTS", str(ledger_path))
+    monkeypatch.setenv("AGENT_OPT_SKILLS_ROOT", str(root))
+    monkeypatch.setenv("AGENT_OPT_EVENTS", str(ledger_path))
 
     assert main(["sync", "--json"]) == 0
     payload = _last_json(capsys)
@@ -410,7 +410,7 @@ def test_events_summary_and_list_with_filters_and_dedupe(
 def test_cli_lifecycle_mutations_emit_events(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    ledger_path = Path(os.environ["SKILL_LIFECYCLE_EVENTS"])
+    ledger_path = Path(os.environ["AGENT_OPT_EVENTS"])
     root = tmp_path / "skills"
     skill_dir = _write_skill(root, "alpha")
     repo = tmp_path / "repo"
@@ -497,7 +497,7 @@ def test_cli_lifecycle_mutations_emit_events(
 def test_events_install_hook_copies_bundled_script(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    destination = tmp_path / "hooks" / "skill-lifecycle.js"
+    destination = tmp_path / "hooks" / "agent-opt.js"
 
     assert (
         main(
@@ -516,7 +516,7 @@ def test_events_install_hook_copies_bundled_script(
     content = destination.read_text(encoding="utf-8")
     assert "tool_result" in content
     assert "skill.read" in content
-    assert "SKILL_LIFECYCLE_EVENTS" in content
+    assert "AGENT_OPT_EVENTS" in content
     assert "appendFileSync" in content
 
 

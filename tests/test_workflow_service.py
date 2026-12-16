@@ -7,17 +7,17 @@ from pathlib import Path
 
 import pytest
 
-from skill_lifecycle.domain.errors import DecisionMismatchError, RollbackError
-from skill_lifecycle.domain.revision import (
+from agent_opt.domain.errors import DecisionMismatchError, RollbackError
+from agent_opt.domain.revision import (
     ApprovalDecision,
     AssetKind,
     ValidationOutcome,
 )
-from skill_lifecycle.domain.workflow import WorkflowDefinition, WorkflowStep
-from skill_lifecycle.spec.workflow import WorkflowBundleError, workflow_files
-from skill_lifecycle.storage.git import GitContentStore
-from skill_lifecycle.storage.memory import InMemoryMetadataRegistry
-from skill_lifecycle.workflow_service import (
+from agent_opt.domain.workflow import WorkflowDefinition, WorkflowStep
+from agent_opt.spec.workflow import WorkflowBundleError, workflow_files
+from agent_opt.storage.git import GitContentStore
+from agent_opt.storage.memory import InMemoryMetadataRegistry
+from agent_opt.workflow_service import (
     WorkflowCandidateNotFoundError,
     WorkflowConflictError,
     WorkflowNotFoundError,

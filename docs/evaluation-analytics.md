@@ -13,12 +13,12 @@ evaluate --records-dir
 It does **not** change `ReleaseState`, release pointers, candidate approval,
 or rollback semantics, and it does not migrate the existing metadata registry.
 The analysis tables can live in a separate database (default
-`.skill-lifecycle/analysis.db`) or alongside the registry tables.
+`.agent-opt/analysis.db`) or alongside the registry tables.
 
 ## 1. Evaluate case records
 
 ```bash
-uv run skill-lifecycle evaluate ... \
+uv run agent-opt evaluate ... \
   --records-dir artifacts/eval-records \
   --run-id optional-run-name
 ```
@@ -48,7 +48,7 @@ is unchanged.
 ### Optional trace payload persistence
 
 ```bash
-uv run skill-lifecycle evaluate ... --trace-dir artifacts/traces
+uv run agent-opt evaluate ... --trace-dir artifacts/traces
 ```
 
 A harness outcome may include an optional JSON object `trace_payload` next to
@@ -63,7 +63,7 @@ rejected instead of overwriting the first payload.
 ## 2. Ingestion and storage model
 
 ```bash
-uv run skill-lifecycle ingest INPUT_DIR \
+uv run agent-opt ingest INPUT_DIR \
   --database artifacts/eval.db \
   [--batch-id BATCH] [--json]
 ```
@@ -136,12 +136,12 @@ DDL is attempted, and its bytes are left untouched.
 Inspect pending changes without writing:
 
 ```bash
-uv run skill-lifecycle migrate --database eval.db --dry-run --json
+uv run agent-opt migrate --database eval.db --dry-run --json
 # ingest/report/compare also accept --dry-run for the migration plan
-uv run skill-lifecycle ingest INPUT --database eval.db --dry-run
+uv run agent-opt ingest INPUT --database eval.db --dry-run
 ```
 
-Apply explicitly with `uv run skill-lifecycle migrate --database eval.db`;
+Apply explicitly with `uv run agent-opt migrate --database eval.db`;
 normal ingest/report/compare also auto-migrate when needed. The dry-run output
 includes current version/label, target version, whether backup is required,
 and the exact high-level change list.
@@ -267,7 +267,7 @@ multi-upgrade scopes are not guessed.
 ### Quarantine operations and CI gate
 
 ```bash
-uv run skill-lifecycle quarantine list eval.db \
+uv run agent-opt quarantine list eval.db \
   --reason-code NEGATIVE_COST \
   --source-file dirty.jsonl \
   --limit 20 --json
@@ -282,7 +282,7 @@ the stored record hash/payload metadata.
 For CI:
 
 ```bash
-uv run skill-lifecycle ingest INPUT --database eval.db \
+uv run agent-opt ingest INPUT --database eval.db \
   --fail-on-new-quarantine
 ```
 
@@ -409,7 +409,7 @@ These are explicit review policies, not changes to release state.
 Run the dedicated command as:
 
 ```bash
-uv run skill-lifecycle compare DATABASE \
+uv run agent-opt compare DATABASE \
   --output-dir artifacts/compare --seed 42 --bootstrap 10000
 ```
 
@@ -508,7 +508,7 @@ pair/config:
 ## 8. Report files and reproducibility
 
 ```bash
-uv run skill-lifecycle report DATABASE \
+uv run agent-opt report DATABASE \
   --output-dir artifacts/report \
   --seed 42 --bootstrap 10000
 ```

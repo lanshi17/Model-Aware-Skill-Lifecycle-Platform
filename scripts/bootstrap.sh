@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Bootstrap the Model-Aware Skill Lifecycle CLI and installed-skill library.
+# Bootstrap the AgentOpt CLI and installed-skill library.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 
-skills_root="${SKILL_LIFECYCLE_SKILLS_ROOT:-$HOME/.agents/skills}"
-skills_repo="${SKILL_LIFECYCLE_SKILLS_REPO:-}"
-reviewer="${SKILL_LIFECYCLE_REVIEWER:-${USER:-$(id -un)}}"
+skills_root="${AGENT_OPT_SKILLS_ROOT:-$HOME/.agents/skills}"
+skills_repo="${AGENT_OPT_SKILLS_REPO:-}"
+reviewer="${AGENT_OPT_REVIEWER:-${USER:-$(id -un)}}"
 approve_mode=auto # auto: approve only on an empty/new registry; always; never
 install_cli=1
 sync_library_repo=1
@@ -16,7 +16,7 @@ usage() {
   cat <<'EOF'
 Usage: scripts/bootstrap.sh [OPTIONS]
 
-Install the skill-lifecycle CLI, create the managed skills root, scan installed
+Install the agent-opt CLI, create the managed skills root, scan installed
 skills into pending candidates, install the read hook, and link released skills
 into the Claude / Codex / OpenCode agent roots.
 
@@ -26,23 +26,23 @@ runs stage changes as pending unless --approve is passed.
 
 When the skills root is a Git repository, the launcher refresh is pulled (if
 clean), committed, and pushed to its upstream branch. Set
-SKILL_LIFECYCLE_SKILLS_REPO to clone the library automatically when the root is
+AGENT_OPT_SKILLS_REPO to clone the library automatically when the root is
 missing or empty.
 
 Options:
-  --skills-root DIR   Managed skills root (default: $SKILL_LIFECYCLE_SKILLS_ROOT or ~/.agents/skills)
+  --skills-root DIR   Managed skills root (default: $AGENT_OPT_SKILLS_ROOT or ~/.agents/skills)
   --no-repo-sync      Do not pull/commit/push the skill library Git repository
   --approve           Auto-approve candidates staged by this run even when the
                       registry already has records
   --no-approve        Never auto-approve; leave staged candidates pending
   --reviewer NAME     Reviewer recorded for auto-approval
-                      (default: $SKILL_LIFECYCLE_REVIEWER or $USER)
+                      (default: $AGENT_OPT_REVIEWER or $USER)
   --no-install        Do not install/update the global CLI; use an existing one
-                      or `uv run skill-lifecycle`
+                      or `uv run agent-opt`
   -h, --help          Show this help
 
 Runtime state (registry, Git repo, dashboard) is created in the repository root
-under .skill-lifecycle/.
+under .agent-opt/.
 EOF
 }
 
@@ -120,19 +120,19 @@ if [[ "$install_cli" -eq 1 ]]; then
   case ":$PATH:" in
     *":$tool_bin:"*) ;;
     *)
-      echo "note: add $tool_bin to your PATH to use 'skill-lifecycle' in new shells" >&2
+      echo "note: add $tool_bin to your PATH to use 'agent-opt' in new shells" >&2
       echo "      export PATH=\"$tool_bin:\$PATH\"" >&2
       ;;
   esac
   export PATH="$tool_bin:$PATH"
 fi
 
-if command -v skill-lifecycle >/dev/null 2>&1; then
-  cli=(skill-lifecycle)
+if command -v agent-opt >/dev/null 2>&1; then
+  cli=(agent-opt)
 elif command -v uv >/dev/null 2>&1; then
-  cli=(uv run --project "$REPO_ROOT" skill-lifecycle)
+  cli=(uv run --project "$REPO_ROOT" agent-opt)
 else
-  echo "error: skill-lifecycle is not installed and uv is unavailable" >&2
+  echo "error: agent-opt is not installed and uv is unavailable" >&2
   exit 1
 fi
 
@@ -142,7 +142,7 @@ if [[ -n "$skills_repo" && ! -d "$skills_root/.git" ]]; then
     exit 1
   fi
   if ! command -v git >/dev/null 2>&1; then
-    echo "error: git is required to clone SKILL_LIFECYCLE_SKILLS_REPO" >&2
+    echo "error: git is required to clone AGENT_OPT_SKILLS_REPO" >&2
     exit 1
   fi
   mkdir -p "$(dirname -- "$skills_root")"
@@ -158,7 +158,7 @@ else
 fi
 
 registry_empty=0
-if [[ ! -f .skill-lifecycle/registry.db ]] \
+if [[ ! -f .agent-opt/registry.db ]] \
   || [[ "$("${cli[@]}" list --all)" == "no skills registered" ]]; then
   registry_empty=1
 fi

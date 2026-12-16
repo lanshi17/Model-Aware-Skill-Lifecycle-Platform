@@ -1,7 +1,7 @@
 # 统一技能库运维指南
 
 本文档说明如何把 `~/.agents/skills/` 作为所有 Agent 的单一技能来源，并通过
-`skill-lifecycle` 完成同步、审批、发布、分发、发现、审计、检索、用量统计和回滚。
+`agent-opt` 完成同步、审批、发布、分发、发现、审计、检索、用量统计和回滚。
 
 ## 1. 运行态与路径
 
@@ -9,19 +9,19 @@
 
 | 内容 | 默认位置 / 环境变量 |
 | --- | --- |
-| 中心技能库 | `~/.agents/skills/`，或 `SKILL_LIFECYCLE_SKILLS_ROOT` / `--skills-root` |
-| 元数据注册表 | `.skill-lifecycle/registry.db`，或 `--database` |
-| Git 内容仓库 | `.skill-lifecycle/repo`，或 `--repo` |
-| 生命周期事件账本 | `<skills-root>/.skill-lifecycle.jsonl`，或 `SKILL_LIFECYCLE_EVENTS` / `--event-log` |
-| 共享账本目录 | `SKILL_LIFECYCLE_SHARED_LEDGER` / `--shared-ledger`，按设备分片 `<device>.jsonl` |
-| 读取 hook | `~/.omp/agent/hooks/post/skill-lifecycle.js`，或 `SKILL_LIFECYCLE_HOOK_DST` |
-| 看板输出 | `.skill-lifecycle/dashboard.html`，或 `--output` |
+| 中心技能库 | `~/.agents/skills/`，或 `AGENT_OPT_SKILLS_ROOT` / `--skills-root` |
+| 元数据注册表 | `.agent-opt/registry.db`，或 `--database` |
+| Git 内容仓库 | `.agent-opt/repo`，或 `--repo` |
+| 生命周期事件账本 | `<skills-root>/.agent-opt.jsonl`，或 `AGENT_OPT_EVENTS` / `--event-log` |
+| 共享账本目录 | `AGENT_OPT_SHARED_LEDGER` / `--shared-ledger`，按设备分片 `<device>.jsonl` |
+| 读取 hook | `~/.omp/agent/hooks/post/agent-opt.js`，或 `AGENT_OPT_HOOK_DST` |
+| 看板输出 | `.agent-opt/dashboard.html`，或 `--output` |
 
-`SKILL_LIFECYCLE_EVENTS=off` 可关闭本地事件写入；`SKILL_LIFECYCLE_DEVICE` 可显式设置设备
-标识（默认主机名）。多设备共享账本通过 `SKILL_LIFECYCLE_SHARED_LEDGER` 指向一个各设备
+`AGENT_OPT_EVENTS=off` 可关闭本地事件写入；`AGENT_OPT_DEVICE` 可显式设置设备
+标识（默认主机名）。多设备共享账本通过 `AGENT_OPT_SHARED_LEDGER` 指向一个各设备
 都可读写的同步目录（NFS、Syncthing、网盘同步目录等）；每个设备只追加自己的
 `<device>.jsonl` 分片，不写其他设备的分片。未设置环境变量时，若技能库根目录下存在
-`.skill-lifecycle-shared/` 目录，hook 与 CLI 会自动将其作为共享账本，无需在每台机器
+`.agent-opt-shared/` 目录，hook 与 CLI 会自动将其作为共享账本，无需在每台机器
 单独配置环境变量。
 
 中心技能库目录结构：
@@ -29,7 +29,7 @@
 ```text
 ~/.agents/skills/
 ├── README.md
-├── .skill-lifecycle.jsonl       # 本地遥测账本，git ignored
+├── .agent-opt.jsonl       # 本地遥测账本，git ignored
 ├── <skill-name>/
 │   ├── SKILL.md                 # 必需，Agent Skills 规范
 │   ├── adapters/<key>/SKILL.md  # 可选的模型适配器
@@ -67,17 +67,17 @@ sync --apply  ──> pending candidate ──> approve ──> released vX.Y.Z
 
 ```bash
 # 预览扫描结果和事件
-skill-lifecycle sync --dry-run --json
+agent-opt sync --dry-run --json
 
 # 暂存变化：新技能、变更技能都会成为 pending candidate
-skill-lifecycle sync --apply --json
+agent-opt sync --apply --json
 
 # 查看注册表和完整记录
-skill-lifecycle list --json | jq '.[] | {name, status, release: .release.current.version}'
-skill-lifecycle show <skill-name> --database .skill-lifecycle/registry.db
+agent-opt list --json | jq '.[] | {name, status, release: .release.current.version}'
+agent-opt show <skill-name> --database .agent-opt/registry.db
 
 # 审批发布（reviewer 是审计字段，不会自动推断）
-skill-lifecycle approve <skill-name> 0.1.0 --reviewer <name> --reason "initial import"
+agent-opt approve <skill-name> 0.1.0 --reviewer <name> --reason "initial import"
 ```
 
 `sync` 默认读取 `~/.agents/skills/`。对已有已发布版本再次批准同一个版本的候选会被拒绝；
@@ -87,11 +87,11 @@ skill-lifecycle approve <skill-name> 0.1.0 --reviewer <name> --reason "initial i
 
 ```bash
 # 先看计划，不修改文件系统
-skill-lifecycle agents status --json
-skill-lifecycle agents sync --dry-run --json
+agent-opt agents status --json
+agent-opt agents sync --dry-run --json
 
 # 执行链接协调
-skill-lifecycle agents sync --json
+agent-opt agents sync --json
 ```
 
 只对满足以下条件的技能建立链接：
@@ -106,15 +106,16 @@ Agent 根默认候选为：
 - Claude：`~/.claude/skills/`
 - Codex：`~/.codex/skills/`
 - OpenCode：`~/.config/opencode/skills/`
+- AgentScope：`~/.agentscope/skills/`
 
 只管理当前机器实际存在父目录的候选根；需要自定义时使用 JSON 覆盖：
 
 ```bash
-export SKILL_LIFECYCLE_AGENT_ROOTS='{
+export AGENT_OPT_AGENT_ROOTS='{
   "claude": "/path/to/claude/skills",
   "codex": "/path/to/codex/skills"
 }'
-skill-lifecycle agents status --json
+agent-opt agents status --json
 ```
 
 `agents sync` 遇到真实目录冲突、错误或缺失中心源时返回非零退出码；`errors`、
@@ -123,9 +124,9 @@ skill-lifecycle agents status --json
 ### 3.3 自动发现与审计
 
 ```bash
-skill-lifecycle discover --json
-skill-lifecycle audit --json
-skill-lifecycle audit --strict --json
+agent-opt discover --json
+agent-opt audit --json
+agent-opt audit --strict --json
 ```
 
 `discover` 只读扫描中心库和 Agent 根，识别：
@@ -179,27 +180,27 @@ skill-lifecycle audit --strict --json
 
 ```bash
 # BM25 检索；usage-aware 会把读取次数和搜索命中注入排序
-skill-lifecycle search "commit push" --top 5 --usage-aware --json
+agent-opt search "commit push" --top 5 --usage-aware --json
 
 # 用量报告（读取账本 + 可选的旧账本迁移数据）
-skill-lifecycle usage report --missing --sort usage_score --json
+agent-opt usage report --missing --sort usage_score --json
 
 # 旧 .skill-usage.jsonl / shard / remote cache 去重迁移为 skill.read
-skill-lifecycle usage migrate --dry-run --json
-skill-lifecycle usage migrate --json
+agent-opt usage migrate --dry-run --json
+agent-opt usage migrate --json
 
 # 事件查询与 hook 安装
-skill-lifecycle events summary --json
-skill-lifecycle events list --skill <name> --json
-skill-lifecycle events install-hook --json
+agent-opt events summary --json
+agent-opt events list --skill <name> --json
+agent-opt events install-hook --json
 
 # 多设备共享账本
-export SKILL_LIFECYCLE_SHARED_LEDGER=/path/to/shared/skill-lifecycle
-skill-lifecycle events install-hook --json   # 刷新 hook，开始双写本地与共享分片
-skill-lifecycle events share --json          # 补发本地账本中尚未进入共享分片的事件
-skill-lifecycle events summary --json        # 自动读取本地账本 + 共享分片并去重
-skill-lifecycle usage report --json          # 合并所有设备的读取/搜索事件
-skill-lifecycle usage report --local-only --json  # 只看本机数据
+export AGENT_OPT_SHARED_LEDGER=/path/to/shared/agent-opt
+agent-opt events install-hook --json   # 刷新 hook，开始双写本地与共享分片
+agent-opt events share --json          # 补发本地账本中尚未进入共享分片的事件
+agent-opt events summary --json        # 自动读取本地账本 + 共享分片并去重
+agent-opt usage report --json          # 合并所有设备的读取/搜索事件
+agent-opt usage report --local-only --json  # 只看本机数据
 ```
 
 共享账本行为：
@@ -211,9 +212,9 @@ skill-lifecycle usage report --local-only --json  # 只看本机数据
 - 读取命令合并本地账本与共享目录下所有 `*.jsonl` 分片，按
   `(device, event, skill, ts, data)` 去重并按时间排序；坏行沿用宽松跳过策略。
 - 共享分片按设备追加，不覆盖其他设备文件；请为每台设备设置唯一的
-  `SKILL_LIFECYCLE_DEVICE`，避免主机名相同导致同一分片并发写。
+  `AGENT_OPT_DEVICE`，避免主机名相同导致同一分片并发写。
 - `usage report --local-only` 不读取共享分片；默认配置下未设置共享目录时行为与之前一致。
-- `<skills-root>/.skill-lifecycle-shared/` 可随技能库 Git 仓库分发：其他机器拉取后目录
+- `<skills-root>/.agent-opt-shared/` 可随技能库 Git 仓库分发：其他机器拉取后目录
   存在即自动启用共享账本；把本机分片随技能库提交并推送即可共享本机新事件。
 - `library install-bootstrap --sync-repo` 会在技能库仓库安装受管的
   `.git/hooks/post-merge`：后续 `git pull` 静默执行 `bootstrap.sh --no-repo-sync
@@ -230,13 +231,13 @@ skill-lifecycle usage report --local-only --json  # 只看本机数据
 
 ```bash
 # 自包含 HTML（含数据表）
-skill-lifecycle visualize --output .skill-lifecycle/dashboard.html
+agent-opt visualize --output .agent-opt/dashboard.html
 
 # 独立 SVG 复杂组图（适合 README / 文档）
-skill-lifecycle visualize --format svg --output docs/assets/dashboard.svg
+agent-opt visualize --format svg --output docs/assets/dashboard.svg
 
 # JSON 摘要
-skill-lifecycle visualize --format svg --output /tmp/dashboard.svg --json
+agent-opt visualize --format svg --output /tmp/dashboard.svg --json
 ```
 
 HTML/SVG 不依赖外部网络或脚本，可在浏览器中直接打开。
@@ -245,21 +246,21 @@ HTML/SVG 不依赖外部网络或脚本，可在浏览器中直接打开。
 
 ```bash
 # 回滚 release 指针（内容与历史保留）
-skill-lifecycle rollback <skill-name> --to 0.1.0 --reviewer <name> --reason "rollback"
+agent-opt rollback <skill-name> --to 0.1.0 --reviewer <name> --reason "rollback"
 
 # 退役，不删除内容；可选指向替代技能
-skill-lifecycle retire <skill-name> --reviewer <name> \
+agent-opt retire <skill-name> --reviewer <name> \
   --reason "superseded" --superseded-by <replacement>
 
 # 版本间 unified diff
-skill-lifecycle diff <skill-name> --from 0.1.0 --to 0.2.0
+agent-opt diff <skill-name> --from 0.1.0 --to 0.2.0
 ```
 
 ## 4. 全新机器初始化
 
 ```bash
-git clone https://github.com/lanshi17/Model-Aware-Skill-Lifecycle-Platform.git
-cd Model-Aware-Skill-Lifecycle-Platform
+git clone https://github.com/lanshi17/AgentOpt.git
+cd AgentOpt
 git clone <skills-library-url> ~/.agents/skills
 
 # 安装 CLI、扫描克隆库、首次自动审批、安装 hook、协调 Agent 链接、发现审计
@@ -270,20 +271,20 @@ scripts/bootstrap.sh --reviewer YOUR_NAME
 scripts/bootstrap.sh --no-approve
 ```
 
-`bootstrap.sh` 在 repository 根的 `.skill-lifecycle/` 下保存 registry、Git repo 和
+`bootstrap.sh` 在 repository 根的 `.agent-opt/` 下保存 registry、Git repo 和
 看板。registry 已有记录时默认不再自动审批，除非显式传 `--approve`。
 
 平台会把可移植的技能库自举脚本写入 `<skills-root>/bootstrap.sh`，并随平台
 `bootstrap.sh` 自动刷新；也可手动执行：
 
 ```bash
-skill-lifecycle library install-bootstrap --skills-root ~/.agents/skills --sync-repo --json
+agent-opt library install-bootstrap --skills-root ~/.agents/skills --sync-repo --json
 ```
 
 当 `<skills-root>` 是 Git 仓库时，`--sync-repo` 会在工作区干净时执行 `git pull --ff-only`，
 随后仅提交 `bootstrap.sh` 并推送到当前分支上游；存在无关未提交改动时跳过 pull，
 不影响其提交。平台 init 默认开启该行为，可用 `scripts/bootstrap.sh --no-repo-sync` 关闭。
-设置 `SKILL_LIFECYCLE_SKILLS_REPO` 可在技能库根目录不存在或为空时自动 `git clone`。
+设置 `AGENT_OPT_SKILLS_REPO` 可在技能库根目录不存在或为空时自动 `git clone`。
 
 只拉取技能库、尚未安装平台的新机器可直接在技能库根目录运行：
 
@@ -293,8 +294,8 @@ cd ~/.agents/skills
 ./bootstrap.sh
 ```
 
-该脚本默认把平台克隆到 `~/.local/share/skill-lifecycle-platform`（可用
-`SKILL_LIFECYCLE_PLATFORM_DIR` / `SKILL_LIFECYCLE_PLATFORM_URL` 覆盖），然后调用平台
+该脚本默认把平台克隆到 `~/.local/share/agent-opt`（可用
+`AGENT_OPT_PLATFORM_DIR` / `AGENT_OPT_PLATFORM_URL` 覆盖），然后调用平台
 仓库的 `scripts/bootstrap.sh --skills-root <技能库根目录>` 完成安装、首次发布、
 hook 与 Agent 链接恢复。
 
@@ -311,9 +312,9 @@ uv run coverage report
 `uv sync --locked`、ruff、mypy 和分支覆盖率检查。技能库侧可在 CI/脚本中使用：
 
 ```bash
-skill-lifecycle sync --dry-run --json
-skill-lifecycle audit --strict --json
-skill-lifecycle agents sync --dry-run --json
+agent-opt sync --dry-run --json
+agent-opt audit --strict --json
+agent-opt agents sync --dry-run --json
 ```
 
 ## 6. 常见问题
@@ -325,8 +326,8 @@ skill-lifecycle agents sync --dry-run --json
 | `agents sync` 报冲突 | 目标 Agent 根存在真实目录；保留或手动迁移该目录后再运行 `agents sync`。 |
 | `agents sync` 报 `missing_sources` | 已发布技能的中心源目录不存在；恢复目录或回滚/退役该技能。 |
 | `audit --strict` 因 warning 失败 | 按 finding code 清理未托管、pending、旧 hook 或旧账本工件后再通过。 |
-| hook 未记录 `skill.read` | 运行 `events install-hook`；确认会话重新加载过 hook，或检查 `SKILL_LIFECYCLE_EVENTS` 是否设置为 off。 |
-| 多设备用量互相看不到 | 所有设备设置同一 `SKILL_LIFECYCLE_SHARED_LEDGER` 同步目录，运行 `events install-hook` 刷新 hook，并用 `events share --json` 补发历史事件；确认 `SKILL_LIFECYCLE_DEVICE` 各不相同。 |
+| hook 未记录 `skill.read` | 运行 `events install-hook`；确认会话重新加载过 hook，或检查 `AGENT_OPT_EVENTS` 是否设置为 off。 |
+| 多设备用量互相看不到 | 所有设备设置同一 `AGENT_OPT_SHARED_LEDGER` 同步目录，运行 `events install-hook` 刷新 hook，并用 `events share --json` 补发历史事件；确认 `AGENT_OPT_DEVICE` 各不相同。 |
 | 需要迁移旧 skill-usage 数据 | 先运行 `usage migrate --dry-run --json`，确认计数后运行 `usage migrate --json`。 |
 
 ## 7. 相关文档

@@ -9,27 +9,27 @@ from pathlib import Path
 
 import pytest
 
-from skill_lifecycle.domain.model import ModelProfile
-from skill_lifecycle.domain.revision import (
+from agent_opt.domain.model import ModelProfile
+from agent_opt.domain.revision import (
     ApprovalDecision,
     AssetKind,
     RevisionOrigin,
     ValidationOutcome,
 )
-from skill_lifecycle.domain.workflow import WorkflowDefinition, WorkflowStep
-from skill_lifecycle.execution.models import TaskCase, TaskSet
-from skill_lifecycle.optimization import (
+from agent_opt.domain.workflow import WorkflowDefinition, WorkflowStep
+from agent_opt.execution.models import TaskCase, TaskSet
+from agent_opt.optimization import (
     OptimizationError,
     OptimizationProposal,
     OptimizationService,
     OptimizerRequest,
     SubprocessOptimizer,
 )
-from skill_lifecycle.service import SkillService
-from skill_lifecycle.spec.workflow import parse_workflow_bundle, workflow_files
-from skill_lifecycle.storage.git import GitContentStore
-from skill_lifecycle.storage.memory import InMemoryMetadataRegistry
-from skill_lifecycle.workflow_service import WorkflowService
+from agent_opt.service import SkillService
+from agent_opt.spec.workflow import parse_workflow_bundle, workflow_files
+from agent_opt.storage.git import GitContentStore
+from agent_opt.storage.memory import InMemoryMetadataRegistry
+from agent_opt.workflow_service import WorkflowService
 
 _SKILL = "medical-literature"
 _WORKFLOW = "review-pipeline"

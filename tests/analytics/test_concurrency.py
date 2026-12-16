@@ -11,13 +11,13 @@ from typing import Any
 
 import pytest
 
-from skill_lifecycle.analytics.ingest import ingest_directory
-from skill_lifecycle.analytics.store import AnalysisStore
-from skill_lifecycle.demo.synthetic import generate_dataset
+from agent_opt.analytics.ingest import ingest_directory
+from agent_opt.analytics.store import AnalysisStore
+from agent_opt.demo.synthetic import generate_dataset
 
 
 def _cli_path() -> Path:
-    candidate = Path(sys.executable).parent / "skill-lifecycle"
+    candidate = Path(sys.executable).parent / "agent-opt"
     assert candidate.exists(), f"missing console script at {candidate}"
     return candidate
 

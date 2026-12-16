@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from skill_lifecycle.events import (
+from agent_opt.events import (
     EventKind,
     EventLedger,
     EventLedgerError,
@@ -51,13 +51,13 @@ def test_resolve_shared_ledger_auto_detects_skills_root_library_dir(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.delenv("SKILL_LIFECYCLE_SHARED_LEDGER", raising=False)
+    monkeypatch.delenv("AGENT_OPT_SHARED_LEDGER", raising=False)
     root = tmp_path / "skills"
     assert resolve_shared_ledger(skills_root=root) is None
-    shared = root / ".skill-lifecycle-shared"
+    shared = root / ".agent-opt-shared"
     shared.mkdir(parents=True)
     assert resolve_shared_ledger(skills_root=root) == shared
-    monkeypatch.setenv("SKILL_LIFECYCLE_SHARED_LEDGER", "off")
+    monkeypatch.setenv("AGENT_OPT_SHARED_LEDGER", "off")
     assert resolve_shared_ledger(skills_root=root) is None
 
 
@@ -65,15 +65,15 @@ def test_resolve_event_log_precedence_and_disabled_values(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.delenv("SKILL_LIFECYCLE_EVENTS", raising=False)
+    monkeypatch.delenv("AGENT_OPT_EVENTS", raising=False)
     root = tmp_path / "skills"
-    assert resolve_event_log(skills_root=root) == root / ".skill-lifecycle.jsonl"
+    assert resolve_event_log(skills_root=root) == root / ".agent-opt.jsonl"
 
-    monkeypatch.setenv("SKILL_LIFECYCLE_EVENTS", "off")
+    monkeypatch.setenv("AGENT_OPT_EVENTS", "off")
     assert resolve_event_log() is None
 
     explicit = tmp_path / "explicit.jsonl"
-    monkeypatch.setenv("SKILL_LIFECYCLE_EVENTS", "false")
+    monkeypatch.setenv("AGENT_OPT_EVENTS", "false")
     assert resolve_event_log(explicit) == explicit
 
 
@@ -161,12 +161,12 @@ def test_summarize_events_without_skill_and_hook_destination(
     assert summary.distinct_skills == 0
     assert summary.skills == ()
 
-    monkeypatch.delenv("SKILL_LIFECYCLE_HOOK_DST", raising=False)
+    monkeypatch.delenv("AGENT_OPT_HOOK_DST", raising=False)
     assert default_hook_destination() == (
-        Path.home() / ".omp" / "agent" / "hooks" / "post" / "skill-lifecycle.js"
+        Path.home() / ".omp" / "agent" / "hooks" / "post" / "agent-opt.js"
     )
     destination = tmp_path / "custom" / "hook.js"
-    monkeypatch.setenv("SKILL_LIFECYCLE_HOOK_DST", str(destination))
+    monkeypatch.setenv("AGENT_OPT_HOOK_DST", str(destination))
     assert default_hook_destination() == destination
     assert install_hook() == destination
     assert destination.read_bytes() == hook_source().read_bytes()
@@ -179,14 +179,14 @@ def test_install_hook_missing_template_and_error_paths(
 ) -> None:
     missing = tmp_path / "missing.js"
     with monkeypatch.context() as scoped:
-        scoped.setattr("skill_lifecycle.events.hook_source", lambda: missing)
+        scoped.setattr("agent_opt.events.hook_source", lambda: missing)
         with pytest.raises(EventLedgerError, match="hook template"):
             install_hook(destination=tmp_path / "hook.js")
 
     directory_target = tmp_path / "hook-dir"
     directory_target.mkdir()
-    monkeypatch.setenv("SKILL_LIFECYCLE_HOOK_DST", str(directory_target))
-    monkeypatch.setenv("SKILL_LIFECYCLE_AUTOHOOK", "1")
+    monkeypatch.setenv("AGENT_OPT_HOOK_DST", str(directory_target))
+    monkeypatch.setenv("AGENT_OPT_AUTOHOOK", "1")
     with pytest.raises(EventLedgerError, match="could not install hook"):
         install_hook(destination=directory_target)
     assert ensure_hook() is None

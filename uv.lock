@@ -713,7 +713,7 @@ wheels = [
 ]
 
 [[package]]
-name = "skill-lifecycle"
+name = "agent-opt"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

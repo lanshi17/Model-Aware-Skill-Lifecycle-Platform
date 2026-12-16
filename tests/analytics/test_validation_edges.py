@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from skill_lifecycle.analytics.validation import (
+from agent_opt.analytics.validation import (
     config_issues,
     parse_case,
     parse_summary_run,
 )
-from skill_lifecycle.domain.evaluation import RunConfig
+from agent_opt.domain.evaluation import RunConfig
 
 
 def _case(**overrides: Any) -> dict[str, Any]:

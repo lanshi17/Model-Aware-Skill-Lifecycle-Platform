@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from skill_lifecycle.domain.operation import MergePlan, OperationKind
+from agent_opt.domain.operation import MergePlan, OperationKind
 
 
 def test_compose_keeps_component_skills() -> None:

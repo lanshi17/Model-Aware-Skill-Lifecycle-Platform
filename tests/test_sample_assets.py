@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from skill_lifecycle.cli import main
-from skill_lifecycle.events import EventKind, EventLedger
+from agent_opt.cli import main
+from agent_opt.events import EventKind, EventLedger
 
 _ROOT = Path(__file__).resolve().parents[1]
 _SKILL = "medical-literature"
@@ -619,7 +619,7 @@ def test_sample_assets_full_lifecycle(
     assert "promoted: medical-literature-split@1.0.0" in split_output
     assert "promoted: clinical-trial-extraction-split@1.0.0" in split_output
 
-    ledger_path = Path(os.environ["SKILL_LIFECYCLE_EVENTS"])
+    ledger_path = Path(os.environ["AGENT_OPT_EVENTS"])
     kinds = {event.event for event in EventLedger(ledger_path).read()}
     assert {
         EventKind.SKILL_IMPORTED,

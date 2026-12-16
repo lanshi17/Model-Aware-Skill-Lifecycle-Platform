@@ -8,8 +8,8 @@ from typing import Any
 
 import pytest
 
-from skill_lifecycle.cli import main
-from skill_lifecycle.events import EventKind, EventLedger
+from agent_opt.cli import main
+from agent_opt.events import EventKind, EventLedger
 
 
 def _write_skill(root: Path, name: str) -> Path:
@@ -83,7 +83,7 @@ def test_agents_status_and_sync_reconcile_released_links(
     (claude / "ghost").symlink_to(root / "ghost", target_is_directory=True)
     (claude / "keep").mkdir()
     monkeypatch.setenv(
-        "SKILL_LIFECYCLE_AGENT_ROOTS",
+        "AGENT_OPT_AGENT_ROOTS",
         json.dumps({"claude": str(claude), "codex": str(codex)}),
     )
 
@@ -154,7 +154,7 @@ def test_agents_sync_reports_conflict_without_overwriting_directory(
     marker.parent.mkdir()
     marker.write_text("keep", encoding="utf-8")
     monkeypatch.setenv(
-        "SKILL_LIFECYCLE_AGENT_ROOTS",
+        "AGENT_OPT_AGENT_ROOTS",
         json.dumps({"claude": str(claude)}),
     )
 

@@ -7,12 +7,12 @@ from pathlib import Path
 
 import pytest
 
-from skill_lifecycle.analytics.bootstrap import (
+from agent_opt.analytics.bootstrap import (
     bootstrap_paired_differences,
     linear_percentile,
 )
-from skill_lifecycle.analytics.errors import AnalyticsError
-from skill_lifecycle.execution.tasksets import TaskSetError, load_task_set
+from agent_opt.analytics.errors import AnalyticsError
+from agent_opt.execution.tasksets import TaskSetError, load_task_set
 
 
 def test_bootstrap_validation_and_singleton_edges() -> None:

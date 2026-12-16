@@ -8,11 +8,11 @@ from typing import Any
 
 import pytest
 
-from skill_lifecycle.analytics.ingest import ingest_directory
-from skill_lifecycle.analytics.report import build_analysis, write_report
-from skill_lifecycle.analytics.store import AnalysisStore
-from skill_lifecycle.cli import main
-from skill_lifecycle.domain.evaluation import RunConfig
+from agent_opt.analytics.ingest import ingest_directory
+from agent_opt.analytics.report import build_analysis, write_report
+from agent_opt.analytics.store import AnalysisStore
+from agent_opt.cli import main
+from agent_opt.domain.evaluation import RunConfig
 
 
 def _record(

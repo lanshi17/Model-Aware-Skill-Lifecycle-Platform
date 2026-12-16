@@ -12,18 +12,18 @@ uv run python scripts/generate_synthetic_eval.py \
   --seed 20261214 --cases 20 --demo-anomalies \
   | tee artifacts/demo/generate.out.txt
 
-uv run skill-lifecycle ingest artifacts/demo/input \
+uv run agent-opt ingest artifacts/demo/input \
   --database artifacts/demo/analysis.db \
   --batch-id demo-ingest-001 --json \
   | tee artifacts/demo/ingest.out.json
 
 # Re-ingest unchanged files to demonstrate content-hash idempotency.
-uv run skill-lifecycle ingest artifacts/demo/input \
+uv run agent-opt ingest artifacts/demo/input \
   --database artifacts/demo/analysis.db \
   --batch-id demo-ingest-002 --json \
   | tee artifacts/demo/ingest-second.out.json
 
-uv run skill-lifecycle report artifacts/demo/analysis.db \
+uv run agent-opt report artifacts/demo/analysis.db \
   --output-dir artifacts/demo/report \
   --seed 42 --bootstrap 10000 \
   | tee artifacts/demo/report.out.txt

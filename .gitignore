@@ -22,7 +22,9 @@ build/
 dist/
 *.egg-info/
 
-# CLI runtime state
+# CLI runtime state (legacy .skill-library/ and .skill-lifecycle/ kept ignored for migration)
+.agent-opt/
+.skill-library/
 .skill-lifecycle/
 
 # Coverage and local test tooling

@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from skill_lifecycle.domain.workflow import WorkflowDefinition, WorkflowStep
-from skill_lifecycle.spec.workflow import (
+from agent_opt.domain.workflow import WorkflowDefinition, WorkflowStep
+from agent_opt.spec.workflow import (
     WorkflowBundleError,
     load_workflow_path,
     parse_workflow_bundle,

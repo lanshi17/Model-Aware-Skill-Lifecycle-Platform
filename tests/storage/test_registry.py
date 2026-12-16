@@ -9,17 +9,17 @@ from pathlib import Path
 
 import pytest
 
-from skill_lifecycle.domain.model import Capability, ModelProfile
-from skill_lifecycle.domain.revision import (
+from agent_opt.domain.model import Capability, ModelProfile
+from agent_opt.domain.revision import (
     AssetKind,
     ReleaseRevision,
     ReleaseState,
 )
-from skill_lifecycle.domain.types import ContentRef
-from skill_lifecycle.ports import MetadataRegistry
-from skill_lifecycle.storage.memory import InMemoryMetadataRegistry
-from skill_lifecycle.storage.records import SkillRecord, WorkflowRecord
-from skill_lifecycle.storage.sqlite import SqliteMetadataRegistry
+from agent_opt.domain.types import ContentRef
+from agent_opt.ports import MetadataRegistry
+from agent_opt.storage.memory import InMemoryMetadataRegistry
+from agent_opt.storage.records import SkillRecord, WorkflowRecord
+from agent_opt.storage.sqlite import SqliteMetadataRegistry
 
 _NOW = datetime(2026, 1, 1, tzinfo=UTC)
 

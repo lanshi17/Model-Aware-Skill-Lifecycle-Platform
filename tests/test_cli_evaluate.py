@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from skill_lifecycle.analytics.ingest import ingest_directory
-from skill_lifecycle.analytics.store import AnalysisStore
-from skill_lifecycle.cli import main
+from agent_opt.analytics.ingest import ingest_directory
+from agent_opt.analytics.store import AnalysisStore
+from agent_opt.cli import main
 
 _NAME = "medical-literature"
 

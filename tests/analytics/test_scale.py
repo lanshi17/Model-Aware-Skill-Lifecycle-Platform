@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from skill_lifecycle.analytics.store import AnalysisStore
-from skill_lifecycle.demo.scale import run_scale_demo
+from agent_opt.analytics.store import AnalysisStore
+from agent_opt.demo.scale import run_scale_demo
 
 
 def test_twenty_thousand_case_scale_ingests_within_limit_and_is_idempotent(

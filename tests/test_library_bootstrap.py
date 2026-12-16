@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from skill_lifecycle.cli import main
-from skill_lifecycle.library_bootstrap import (
+from agent_opt.cli import main
+from agent_opt.library_bootstrap import (
     LibraryBootstrapError,
     default_library_bootstrap_destination,
     install_library_bootstrap,
@@ -29,7 +29,7 @@ def test_install_library_bootstrap_uses_skills_root_and_sets_mode(
     assert target.read_bytes() == library_bootstrap_source().read_bytes()
     assert target.stat().st_mode & stat.S_IXUSR
     text = target.read_text(encoding="utf-8")
-    assert "SKILL_LIFECYCLE_PLATFORM_DIR" in text
+    assert "AGENT_OPT_PLATFORM_DIR" in text
     assert "scripts/bootstrap.sh" in text
 
 
@@ -38,7 +38,7 @@ def test_default_library_bootstrap_destination_uses_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     root = tmp_path / "managed"
-    monkeypatch.setenv("SKILL_LIFECYCLE_SKILLS_ROOT", str(root))
+    monkeypatch.setenv("AGENT_OPT_SKILLS_ROOT", str(root))
 
     assert default_library_bootstrap_destination() == root / "bootstrap.sh"
 
@@ -66,7 +66,7 @@ def test_install_library_bootstrap_missing_template(
     missing = tmp_path / "missing.sh"
     with monkeypatch.context() as scoped:
         scoped.setattr(
-            "skill_lifecycle.library_bootstrap.library_bootstrap_source",
+            "agent_opt.library_bootstrap.library_bootstrap_source",
             lambda: missing,
         )
         with pytest.raises(LibraryBootstrapError, match="template"):

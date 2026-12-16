@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from skill_lifecycle.domain.workflow import WorkflowDefinition, WorkflowStep
+from agent_opt.domain.workflow import WorkflowDefinition, WorkflowStep
 
 
 def _workflow(*steps: WorkflowStep) -> WorkflowDefinition:

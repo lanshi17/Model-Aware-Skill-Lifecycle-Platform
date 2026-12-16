@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from skill_lifecycle.domain.revision import AssetKind
-from skill_lifecycle.domain.types import ContentRef
-from skill_lifecycle.storage.git import (
+from agent_opt.domain.revision import AssetKind
+from agent_opt.domain.types import ContentRef
+from agent_opt.storage.git import (
     GitContentStore,
     GitStoreError,
     RevisionNotFoundError,
@@ -105,7 +105,7 @@ def test_git_executable_failures_and_empty_failure_detail(
 
     with monkeypatch.context() as scoped:
         scoped.setattr(
-            "skill_lifecycle.storage.git.subprocess.run",
+            "agent_opt.storage.git.subprocess.run",
             missing_executable,
         )
         with pytest.raises(GitStoreError, match="git executable was not found"):
@@ -128,7 +128,7 @@ def test_git_executable_failures_and_empty_failure_detail(
             )()
 
         scoped.setattr(
-            "skill_lifecycle.storage.git.subprocess.run",
+            "agent_opt.storage.git.subprocess.run",
             fail_run,
         )
         with pytest.raises(GitStoreError, match="unknown error"):

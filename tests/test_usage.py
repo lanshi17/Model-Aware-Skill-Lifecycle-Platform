@@ -11,9 +11,9 @@ from typing import Any
 
 import pytest
 
-from skill_lifecycle.cli import main
-from skill_lifecycle.events import EventKind, EventLedger
-from skill_lifecycle.usage import build_usage_report
+from agent_opt.cli import main
+from agent_opt.events import EventKind, EventLedger
+from agent_opt.usage import build_usage_report
 
 
 def _write_skill(root: Path, name: str) -> None:
@@ -122,7 +122,7 @@ def test_usage_report_merges_ledgers_shards_and_computes_search_bias(
     tmp_path: Path,
 ) -> None:
     root = tmp_path / "skills"
-    platform_ledger = Path(os.environ["SKILL_LIFECYCLE_EVENTS"])
+    platform_ledger = Path(os.environ["AGENT_OPT_EVENTS"])
     _seed_sources(root, platform_ledger)
 
     report = build_usage_report(skills_root=root)
@@ -163,7 +163,7 @@ def test_usage_report_merges_ledgers_shards_and_computes_search_bias(
 
 def test_usage_report_local_only_and_backfill(tmp_path: Path) -> None:
     root = tmp_path / "skills"
-    platform_ledger = Path(os.environ["SKILL_LIFECYCLE_EVENTS"])
+    platform_ledger = Path(os.environ["AGENT_OPT_EVENTS"])
     base = _seed_sources(root, platform_ledger)
 
     local = build_usage_report(skills_root=root, local_only=True)
@@ -203,7 +203,7 @@ def test_usage_cli_json_human_and_missing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     root = tmp_path / "skills"
-    platform_ledger = Path(os.environ["SKILL_LIFECYCLE_EVENTS"])
+    platform_ledger = Path(os.environ["AGENT_OPT_EVENTS"])
     _seed_sources(root, platform_ledger)
 
     assert (

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from skill_lifecycle.execution.tasksets import TaskSetError, load_task_set
+from agent_opt.execution.tasksets import TaskSetError, load_task_set
 
 
 def _write_cases(directory: Path, payload: object) -> None:

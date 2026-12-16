@@ -1,0 +1,106 @@
+# 自进化编排与 AgentOpt 适配
+
+本文档说明 `agent-opt evolution`、AgentOpt 组件适配器与执行运行时 profile 的使用方式。
+平台只负责管理面、协议边界、实验记录、审批和发布；上游优化器、评估器与执行运行时由外部 wrapper 提供。
+
+## 1. 三层边界
+
+| 层级 | 组件 | 平台职责 |
+| --- | --- | --- |
+| Layer 1 | Skill Manager / Workflow Manager / Model Manager / Adapter Resolver | 版本、审批、发布、回滚、merge/split、Core + Adapter 解析 |
+| Layer 1 | Evolution Orchestrator | 调用 AgentOpt 外部适配器，持久化实验，执行审批门禁与发布 |
+| Layer 2 | SkillLens / SkillOpt / Resource2Skill / EvalOpt | 通过 stdin/stdout JSON 协议调用外部 wrapper |
+| Layer 2 | SkillOpt-Sleep / FreeHand | 离线经验回放与 harness 对照；EnvOpt 暂不接入主链路 |
+| Layer 3 | Claude Code / Codex / OpenCode / AgentScope | 技能根发现、release-gated symlink 同步；运行时执行由外部 harness 提供 |
+| Layer 3 | Agent Skills / MCP / Tools | 作为外部运行时能力边界复用；仓库不内置 MCP 客户端或工具执行器 |
+
+## 2. 实验账本
+
+实验记录默认保存在 `.agent-opt/experiments.db`（`--experiments-db` 可覆盖）。
+每条记录包含 `experiment_id`、`component`、`status`、资产与候选版本、摘要、详情、时间与审批字段。
+
+状态流转：
+
+```text
+pending ──approve──> approved
+pending ──reject───> rejected
+分析/评估器实验 ───> succeeded
+外部调用失败 ──────> failed
+```
+
+候选实验（优化/生成）只写 pending candidate；`approved` 必须经过独立的 `evolution decide`
+或既有 `approve` 命令，不存在自动发布路径。
+
+## 3. 外部适配器协议
+
+所有适配器通过 subprocess 交换一个 JSON 对象：stdin 传入请求，stdout 返回结果，退出码 0。
+
+### SkillLens · SkillAnalysisRequest → SkillAnalysisReport
+
+请求字段：`asset_name`, `base_version`, `files`, `task_set`, `metadata`。
+
+返回字段：`analyzer_id`, `asset_name`, `base_version`, `summary`, `findings`,
+`recommendations`, `metrics`, `metadata`。`component` 可省略，默认 `skill-lens`。
+
+### Resource2Skill · SkillGenerationRequest → SkillGenerationProposal
+
+请求字段：`skill_name`, `version`, `resources`, `target_model`, `instructions`, `metadata`。
+
+返回字段：`skill_name`, `version`, `files`, `rationale`, `generator_id`, `metadata`。
+返回的完整 bundle 会经过平台 Skill 校验后再以 `origin=optimizer` 暂存。
+
+### EvalOpt · EvaluatorOptimizationRequest → EvaluatorOptimizationProposal
+
+请求字段：`task_set`, `evaluator_spec`, `feedback`, `metadata`。
+
+返回字段：`task_set_id`, `evaluator_id`, `evaluator_spec`, `rationale`, `optimizer_id`, `metadata`。
+
+### SkillOpt / SkillOpt-Sleep
+
+使用既有 `Optimizer` 协议（`OptimizationProposal`），分别由 `SkillOptOptimizer` 与
+`SkillOptSleepOptimizer` 提供默认 `optimizer_id`。CLI 传入 `--optimizer-command` 指向外部 wrapper。
+
+### FreeHand
+
+`FreeHandHarness` 继承 `SubprocessHarness`，默认 `harness_id=freehand`；eval 命令可配合
+`--harness-id freehand` 使用外部 FreeHand harness wrapper。
+
+## 4. CLI 示例
+
+```bash
+# 组件注册表
+agent-opt agentopt list --json
+
+# 执行运行时 profile
+agent-opt runtimes list --json
+agent-opt runtimes show agentscope --json
+
+# 优化实验
+agent-opt evolution optimize medical-literature \
+  --component skill-opt \
+  --optimizer-command "python skillopt_wrapper.py" \
+  --json
+
+# SkillLens 分析
+agent-opt evolution analyze medical-literature \
+  --lens-command "python skilllens_wrapper.py" --json
+
+# Resource2Skill 生成
+agent-opt evolution generate new-skill --version 0.1.0 \
+  --resource notes.md \
+  --generator-command "python resource2skill_wrapper.py" --json
+
+# EvalOpt 评估器优化
+agent-opt evolution optimize-evaluator \
+  --task-set medical-qa-v3 \
+  --evaluator-spec evaluator-spec.json \
+  --evalopt-command "python evalopt_wrapper.py" --json
+
+# 实验查询与独立审批
+agent-opt evolution list --json
+agent-opt evolution show <experiment-id> --json
+agent-opt evolution decide <experiment-id> --reviewer reviewer --reason "approved"
+```
+
+`evolution decide` 与 `approve` 一样记录 reviewer 与理由；外部适配器失败时实验记录为 `failed`，
+CLI 返回非零退出码，但已产生的候选不会自动发布。

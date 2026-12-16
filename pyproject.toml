@@ -3,9 +3,9 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "skill-lifecycle"
+name = "agent-opt"
 version = "0.1.0"
-description = "Model-Aware Skill Lifecycle Platform for managing versioned Agent Skills and Workflows"
+description = "Local-first self-evolving AgentOpt platform for versioned Agent Skills, evaluation, and reuse of the Microsoft AgentOpt series"
 requires-python = ">=3.11"
 dependencies = [
   "pydantic>=2.7",
@@ -22,10 +22,10 @@ dev = [
 ]
 
 [project.scripts]
-skill-lifecycle = "skill_lifecycle.cli:main"
+agent-opt = "agent_opt.cli:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/skill_lifecycle"]
+packages = ["src/agent_opt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -33,7 +33,7 @@ pythonpath = ["src"]
 
 [tool.coverage.run]
 branch = true
-source = ["src/skill_lifecycle"]
+source = ["src/agent_opt"]
 
 [tool.coverage.report]
 fail_under = 95
@@ -53,4 +53,4 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 python_version = "3.11"
 strict = true
 mypy_path = "src"
-packages = ["skill_lifecycle"]
+packages = ["agent_opt"]

@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from skill_lifecycle.domain.types import ContentRef, SemVer, SkillName, version_key
+from agent_opt.domain.types import ContentRef, SemVer, SkillName, version_key
 
 
 class _NameModel(BaseModel):

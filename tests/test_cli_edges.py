@@ -9,10 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from skill_lifecycle.analytics.store import AnalysisStore
-from skill_lifecycle.cli import main
-from skill_lifecycle.domain.operation import SplitPlan
-from skill_lifecycle.events import EventKind, EventLedger
+from agent_opt.analytics.store import AnalysisStore
+from agent_opt.cli import main
+from agent_opt.domain.operation import SplitPlan
+from agent_opt.events import EventKind, EventLedger
 
 
 def _write_skill(
@@ -109,7 +109,7 @@ def test_sync_cli_text_quiet_errors_and_event_emit_paths(
     assert missing == 1
     assert "does not exist" in capsys.readouterr().err
 
-    monkeypatch.setenv("SKILL_LIFECYCLE_EVENTS", "off")
+    monkeypatch.setenv("AGENT_OPT_EVENTS", "off")
     assert (
         main(
             [
@@ -129,7 +129,7 @@ def test_sync_cli_text_quiet_errors_and_event_emit_paths(
     capsys.readouterr()
     events_dir = tmp_path / "events-dir"
     events_dir.mkdir()
-    monkeypatch.setenv("SKILL_LIFECYCLE_EVENTS", str(events_dir))
+    monkeypatch.setenv("AGENT_OPT_EVENTS", str(events_dir))
     assert (
         main(
             [
@@ -247,7 +247,7 @@ def test_events_cli_text_empty_summary_and_errors(
     )
     assert "--limit must be non-negative" in capsys.readouterr().err
 
-    monkeypatch.setenv("SKILL_LIFECYCLE_EVENTS", "off")
+    monkeypatch.setenv("AGENT_OPT_EVENTS", "off")
     assert main(["events", "list", "--skills-root", str(root)]) == 1
     assert "disabled" in capsys.readouterr().err
 
@@ -435,7 +435,7 @@ def test_agents_cli_text_and_missing_source_exit(
     claude = tmp_path / "claude"
     claude.mkdir()
     monkeypatch.setenv(
-        "SKILL_LIFECYCLE_AGENT_ROOTS",
+        "AGENT_OPT_AGENT_ROOTS",
         json.dumps({"claude": str(claude)}),
     )
     assert (
@@ -485,7 +485,7 @@ def test_discover_and_audit_cli_text_outputs(
     (claude / "alpha").symlink_to(alpha, target_is_directory=True)
     _write_skill(claude, "extra")
     monkeypatch.setenv(
-        "SKILL_LIFECYCLE_AGENT_ROOTS",
+        "AGENT_OPT_AGENT_ROOTS",
         json.dumps({"claude": str(claude)}),
     )
     database = tmp_path / "missing.db"
@@ -626,7 +626,7 @@ def test_list_json_empty_registry_returns_empty_array(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     database = tmp_path / "empty.db"
-    monkeypatch.setenv("SKILL_LIFECYCLE_EVENTS", "off")
+    monkeypatch.setenv("AGENT_OPT_EVENTS", "off")
 
     assert main(["list", "--json", "--database", str(database)]) == 0
     assert json.loads(capsys.readouterr().out) == []

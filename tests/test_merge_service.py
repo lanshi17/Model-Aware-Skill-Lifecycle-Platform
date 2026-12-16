@@ -7,17 +7,17 @@ from pathlib import Path
 
 import pytest
 
-from skill_lifecycle.domain.operation import MergePlan, OperationKind, SplitPlan
-from skill_lifecycle.domain.revision import (
+from agent_opt.domain.operation import MergePlan, OperationKind, SplitPlan
+from agent_opt.domain.revision import (
     ApprovalDecision,
     AssetKind,
     ValidationOutcome,
 )
-from skill_lifecycle.merge import MergeService, MergeStateError
-from skill_lifecycle.service import SkillService
-from skill_lifecycle.storage.git import GitContentStore
-from skill_lifecycle.storage.memory import InMemoryMetadataRegistry
-from skill_lifecycle.storage.records import RecordStatus
+from agent_opt.merge import MergeService, MergeStateError
+from agent_opt.service import SkillService
+from agent_opt.storage.git import GitContentStore
+from agent_opt.storage.memory import InMemoryMetadataRegistry
+from agent_opt.storage.records import RecordStatus
 
 _NOW = datetime(2026, 1, 1, tzinfo=UTC)
 _DESCRIPTION = "Search and grade medical literature."

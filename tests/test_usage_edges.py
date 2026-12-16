@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from skill_lifecycle.events import EventKind, EventLedger, device_id
-from skill_lifecycle.usage import (
+from agent_opt.events import EventKind, EventLedger, device_id
+from agent_opt.usage import (
     UsageError,
     build_usage_report,
     migrate_legacy_usage,
@@ -79,7 +79,7 @@ def test_usage_report_rejects_bad_arguments_and_unreadable_legacy_ledger(
             event_log=tmp_path / "missing-events.jsonl",
         )
 
-    monkeypatch.setenv("SKILL_LIFECYCLE_EVENTS", "off")
+    monkeypatch.setenv("AGENT_OPT_EVENTS", "off")
     with pytest.raises(UsageError, match="event ledger is disabled"):
         migrate_legacy_usage(skills_root=root)
 
@@ -254,7 +254,7 @@ def test_usage_report_platform_log_missing_from_default_sources(
 ) -> None:
     root = tmp_path / "skills"
     root.mkdir()
-    monkeypatch.setenv("SKILL_LIFECYCLE_EVENTS", str(tmp_path / "unused.jsonl"))
+    monkeypatch.setenv("AGENT_OPT_EVENTS", str(tmp_path / "unused.jsonl"))
     report = build_usage_report(skills_root=root)
     assert report.total_calls == 0
     assert report.search_bias is None

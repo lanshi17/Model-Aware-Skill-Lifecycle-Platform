@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import pytest
 
-from skill_lifecycle.domain.model import ModelProfile
-from skill_lifecycle.domain.resolver import resolve_skill
-from skill_lifecycle.spec.bundle import (
+from agent_opt.domain.model import ModelProfile
+from agent_opt.domain.resolver import resolve_skill
+from agent_opt.spec.bundle import (
     SkillBundleResult,
     build_skill_definition,
     parse_skill_bundle,
 )
-from skill_lifecycle.spec.report import IssueCode, SkillValidationError
+from agent_opt.spec.report import IssueCode, SkillValidationError
 
 _SKILL_MD = (
     "---\n"

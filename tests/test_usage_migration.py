@@ -9,9 +9,9 @@ from typing import Any
 
 import pytest
 
-from skill_lifecycle.cli import main
-from skill_lifecycle.events import EventKind, EventLedger
-from skill_lifecycle.usage import build_usage_report
+from agent_opt.cli import main
+from agent_opt.events import EventKind, EventLedger
+from agent_opt.usage import build_usage_report
 
 
 def _write_skill(root: Path, name: str) -> None:
@@ -100,7 +100,7 @@ def test_usage_migrate_folds_legacy_sources_into_events(
     root = tmp_path / "skills"
     event_log = tmp_path / "events.jsonl"
     _seed_legacy_sources(root)
-    monkeypatch.setenv("SKILL_LIFECYCLE_DEVICE", "dev-local")
+    monkeypatch.setenv("AGENT_OPT_DEVICE", "dev-local")
 
     base_args = [
         "usage",

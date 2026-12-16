@@ -5,8 +5,8 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from skill_lifecycle.domain.errors import ComparisonError
-from skill_lifecycle.domain.evaluation import (
+from agent_opt.domain.errors import ComparisonError
+from agent_opt.domain.evaluation import (
     EvaluationRun,
     RunConfig,
     RunMetrics,
