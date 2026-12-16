@@ -269,6 +269,18 @@ skill-lifecycle diff <skill-name> --from 0.1.0 --to 0.2.0
 
 ## 4. 全新机器初始化
 
+新电脑一句话安装（自动拉取平台与技能库并完成下面全部初始化）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/lanshi17/Model-Aware-Skill-Lifecycle-Platform/master/scripts/install.sh | bash
+```
+
+脚本支持 `SKILL_LIFECYCLE_PLATFORM_DIR`、`SKILL_LIFECYCLE_SKILLS_ROOT`、
+`SKILL_LIFECYCLE_PLATFORM_URL`、`SKILL_LIFECYCLE_SKILLS_REPO` 覆盖默认位置与仓库地址，
+其余参数传给 `scripts/bootstrap.sh`（如 `| bash -s -- --reviewer YOUR_NAME`）。
+
+手动分步初始化：
+
 ```bash
 git clone https://github.com/lanshi17/Model-Aware-Skill-Lifecycle-Platform.git
 cd Model-Aware-Skill-Lifecycle-Platform

@@ -62,7 +62,17 @@ uv run skill-lifecycle validate skills/medical-literature
 uv run skill-lifecycle visualize --output .skill-lifecycle/dashboard.html
 ```
 
-## 全新机器一键初始化
+## 全新机器一句话安装
+
+新电脑只需运行一条命令：自动克隆平台与技能库、安装 `skill-lifecycle` CLI、读取 hook、Agent 链接和定时同步 timer，并完成首次发布：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/lanshi17/Model-Aware-Skill-Lifecycle-Platform/master/scripts/install.sh | bash
+```
+
+默认安装平台到 `~/.local/share/skill-lifecycle-platform`、技能库到 `~/.agents/skills`。可用环境变量 `SKILL_LIFECYCLE_PLATFORM_DIR` / `SKILL_LIFECYCLE_SKILLS_ROOT` / `SKILL_LIFECYCLE_SKILLS_REPO` 覆盖路径与仓库地址；需要传参时用 `| bash -s -- --reviewer YOUR_NAME`（`--no-sync-timer` 可关闭定时器）。
+
+## 仓库内手动初始化
 
 仓库自带 `scripts/bootstrap.sh`，会在仓库根目录创建 `.skill-lifecycle/` 运行态。已被平台接管的技能库克隆到新机器后，默认执行即可完成初始化：
 
