@@ -11,6 +11,7 @@ reviewer="${SKILL_REGISTRY_REVIEWER:-${USER:-$(id -un)}}"
 approve_mode=auto # auto: approve only on an empty/new registry; always; never
 install_cli=1
 sync_library_repo=1
+install_sync_timer=1
 
 usage() {
   cat <<'EOF'
@@ -32,6 +33,7 @@ missing or empty.
 Options:
   --skills-root DIR   Managed skills root (default: $SKILL_REGISTRY_SKILLS_ROOT or ~/.agents/skills)
   --no-repo-sync      Do not pull/commit/push the skill library Git repository
+  --no-sync-timer     Do not install the systemd user timer for periodic ledger sync
   --approve           Auto-approve candidates staged by this run even when the
                       registry already has records
   --no-approve        Never auto-approve; leave staged candidates pending
@@ -70,10 +72,14 @@ while [[ $# -gt 0 ]]; do
       install_cli=0
       shift
       ;;
-    --no-repo-sync)
-      sync_library_repo=0
-      shift
-      ;;
+     --no-repo-sync)
+       sync_library_repo=0
+       shift
+       ;;
+     --no-sync-timer)
+       install_sync_timer=0
+       shift
+       ;;
     -h|--help)
       usage
       exit 0
@@ -85,6 +91,10 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+if [[ "$install_sync_timer" -eq 0 ]]; then
+  export SKILL_REGISTRY_SYNC_TIMER=0
+fi
 
 find_uv() {
   if command -v uv >/dev/null 2>&1; then
@@ -203,7 +213,7 @@ for item in json.load(sys.stdin).get("imported", []):
   done <<< "$staged"
 fi
 
-"${cli[@]}" events install-hook --json
-"${cli[@]}" agents sync --json --skills-root "$skills_root"
+ "${cli[@]}" events install-hook --json
+ "${cli[@]}" agents sync --json --skills-root "$skills_root"
 "${cli[@]}" discover --json --skills-root "$skills_root"
 "${cli[@]}" audit --json --skills-root "$skills_root"

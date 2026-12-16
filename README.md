@@ -84,7 +84,7 @@ Claude Code · Codex · OpenCode · AgentScope · 其他兼容 Agent；Agent Ski
 | 发布与回滚 | 候选必须经独立审批才发布；回滚保留历史与审计记录；退役不删除内容 | `approve` / `rollback` / `retire` / `diff` |
 | 多 Agent 分发 | 向 Claude Code、Codex、OpenCode、AgentScope 等已存在技能根链接 active 且已 release 的技能，自动清理悬空链接 | `agents status` / `agents sync` |
 | 自动发现与审计 | 发现中心库、Agent 根中的 managed / linked / unmanaged / broken / duplicate 技能；检查内容漂移、链接、hook、账本与遗留工件 | `discover` / `audit --strict` |
-| 检索与用量 | BM25 检索可融合 usage signals；事件账本记录 `read` / `search` / 生命周期变化；多设备共享账本支持环境变量或技能库内 `.skill-registry-shared/` 自动发现，拉取后由 post-merge hook 自动刷新；支持旧 usage 迁移 | `search` / `usage report` / `usage migrate` / `events share` |
+| 检索与用量 | BM25 检索可融合 usage signals；事件账本记录 `read` / `search` / 生命周期变化；多设备共享账本支持环境变量或技能库内 `.skill-registry-shared/` 自动发现，拉取后由 post-merge hook 自动刷新；`events sync` 回补并提交推送分片，并按 `<!-- skill-registry:usage:start/end -->` 标记刷新 README 使用统计与 `assets/dashboard.svg`，`events install-timer` 安装定时同步；支持旧 usage 迁移 | `search` / `usage report` / `usage migrate` / `events share` / `events sync` / `events install-timer` |
 | 统计可视化 | 自包含 HTML 仪表盘或独立 SVG 复杂组图，汇总用量、活跃度、Agent 分布、管理状态与审计结果 | `visualize` |
 | 资产与工作流 | Skill / Workflow / Model 注册表、Git 内容仓库与版本 tag、Core+Adapter 解析、merge/split 计划与依赖校验 | `workflow` / `model` / `merge` / `split` |
 | 执行与进化 | 外部 harness 回放、六配置模型升级比较、优化器 subprocess 协议、trace payload 持久化；优化结果只写 pending candidate | `evaluate` / `optimize` |
@@ -150,7 +150,17 @@ uv run skill-registry evolution decide <experiment-id> --reviewer <name>
 仍由外部提供；`skill-registry` 负责 JSON 协议、实验记录、候选校验、回放评估、审批与发布。
 详见 [docs/evolution-orchestrator.md](docs/evolution-orchestrator.md)。
 
-## 全新机器一键初始化
+## 全新机器一句话安装
+
+新电脑只需运行一条命令：自动克隆平台与技能库、安装 `skill-registry` CLI、读取 hook、Agent 链接和定时同步 timer，并完成首次发布：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/lanshi17/SkillRegistry/master/scripts/install.sh | bash
+```
+
+默认安装平台到 `~/.local/share/skill-registry-platform`、技能库到 `~/.agents/skills`。可用环境变量 `SKILL_REGISTRY_PLATFORM_DIR` / `SKILL_REGISTRY_SKILLS_ROOT` / `SKILL_REGISTRY_SKILLS_REPO` 覆盖路径与仓库地址；需要传参时用 `| bash -s -- --reviewer YOUR_NAME`（`--no-sync-timer` 可关闭定时器）。
+
+## 仓库内手动初始化
 
 仓库自带 `scripts/bootstrap.sh`，会在仓库根目录创建 `.skill-registry/` 运行态。已被平台接管的技能库克隆到新机器后，默认执行即可完成初始化：
 
@@ -193,6 +203,7 @@ uv run skill-registry sync --apply --json
 uv run skill-registry approve SKILL_NAME 0.1.0 --reviewer YOUR_NAME --reason "initial import"
 
 # 3. 分发到 Claude / Codex 技能根并安装读取 hook
+#    已配置共享账本时，install-hook 会自动安装定时上传同步 timer
 uv run skill-registry agents status --json
 uv run skill-registry agents sync --json
 uv run skill-registry events install-hook

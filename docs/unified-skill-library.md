@@ -198,6 +198,8 @@ skill-registry events install-hook --json
 export SKILL_REGISTRY_SHARED_LEDGER=/path/to/shared/skill-registry
 skill-registry events install-hook --json   # 刷新 hook，开始双写本地与共享分片
 skill-registry events share --json          # 补发本地账本中尚未进入共享分片的事件
+skill-registry events sync --json           # 回补分片 → 提交 → pull --rebase → push
+skill-registry events install-timer --json  # 安装 systemd 用户定时器，每 5 分钟自动 sync
 skill-registry events summary --json        # 自动读取本地账本 + 共享分片并去重
 skill-registry usage report --json          # 合并所有设备的读取/搜索事件
 skill-registry usage report --local-only --json  # 只看本机数据
@@ -216,6 +218,22 @@ skill-registry usage report --local-only --json  # 只看本机数据
 - `usage report --local-only` 不读取共享分片；默认配置下未设置共享目录时行为与之前一致。
 - `<skills-root>/.skill-registry-shared/` 可随技能库 Git 仓库分发：其他机器拉取后目录
   存在即自动启用共享账本；把本机分片随技能库提交并推送即可共享本机新事件。
+- `events sync` 把本地账本回补进当前设备分片，仅提交共享账本目录（`git commit --only`），
+  然后 `git pull --rebase --autostash` 拉取其他设备分片并 `git push`；工作区其他未提交
+  改动保留不动，拉取冲突时中止 rebase 并原样保留本地状态。`--no-pull` / `--no-push`
+  可拆分步骤，`--json` 输出机器可读报告。
+- 拉取后 `events sync` 还会刷新技能库 README 中 `<!-- skill-registry:usage:start -->` 与
+  `<!-- skill-registry:usage:end -->` 之间的使用统计表（总计、Top 10 技能、最近使用日期），
+  并用同一份合并账本重绘 `assets/dashboard.svg`，把两者单独提交为
+  `docs(readme): refresh usage stats and dashboard` 随分片一起推送；数据未变化时不产生提交。
+  README 没有这两个标记时跳过文档刷新；`README.md` 或 `assets/dashboard.svg` 存在未提交
+  改动时也会跳过并保留用户改动，只同步账本分片。
+- `events install-timer` 写入 `~/.config/systemd/user/skill-registry-sync.{service,timer}`
+  并 `systemctl --user enable --now`，默认每 300 秒（`--interval-seconds`，最小 60）运行一次
+  `events sync`；无 systemd 环境可加 `--no-enable` 仅生成 unit 文件。
+- 检测到共享账本且系统有 user systemd 时，`events install-hook`（以及平台 `bootstrap.sh`）
+  会自动安装该定时器，无需手动执行 `events install-timer`；`SKILL_REGISTRY_SYNC_TIMER=0`
+  或 `bootstrap.sh --no-sync-timer` 可关闭自动安装。
 - `library install-bootstrap --sync-repo` 会在技能库仓库安装受管的
   `.git/hooks/post-merge`：后续 `git pull` 静默执行 `bootstrap.sh --no-repo-sync
   --no-approve`，刷新平台、CLI、hook 与共享账本配置；技能库 `bootstrap.sh` 也会对已安装
@@ -257,6 +275,18 @@ skill-registry diff <skill-name> --from 0.1.0 --to 0.2.0
 ```
 
 ## 4. 全新机器初始化
+
+新电脑一句话安装（自动拉取平台与技能库并完成下面全部初始化）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/lanshi17/SkillRegistry/master/scripts/install.sh | bash
+```
+
+脚本支持 `SKILL_REGISTRY_PLATFORM_DIR`、`SKILL_REGISTRY_SKILLS_ROOT`、
+`SKILL_REGISTRY_PLATFORM_URL`、`SKILL_REGISTRY_SKILLS_REPO` 覆盖默认位置与仓库地址，
+其余参数传给 `scripts/bootstrap.sh`（如 `| bash -s -- --reviewer YOUR_NAME`）。
+
+手动分步初始化：
 
 ```bash
 git clone https://github.com/lanshi17/SkillRegistry.git
@@ -327,7 +357,8 @@ skill-registry agents sync --dry-run --json
 | `agents sync` 报 `missing_sources` | 已发布技能的中心源目录不存在；恢复目录或回滚/退役该技能。 |
 | `audit --strict` 因 warning 失败 | 按 finding code 清理未托管、pending、旧 hook 或旧账本工件后再通过。 |
 | hook 未记录 `skill.read` | 运行 `events install-hook`；确认会话重新加载过 hook，或检查 `SKILL_REGISTRY_EVENTS` 是否设置为 off。 |
-| 多设备用量互相看不到 | 所有设备设置同一 `SKILL_REGISTRY_SHARED_LEDGER` 同步目录，运行 `events install-hook` 刷新 hook，并用 `events share --json` 补发历史事件；确认 `SKILL_REGISTRY_DEVICE` 各不相同。 |
+| 多设备用量互相看不到 | 所有设备设置同一 `SKILL_REGISTRY_SHARED_LEDGER` 同步目录，运行 `events install-hook` 刷新 hook，并用 `events sync --json`（或 `events share --json`）补发历史事件；确认 `SKILL_REGISTRY_DEVICE` 各不相同，定时同步可用 `events install-timer` 或 `systemctl --user status skill-registry-sync.timer` 检查。 |
+| README 使用统计或 dashboard.svg 不更新 | 确认 README 含 `<!-- skill-registry:usage:start -->` / `<!-- skill-registry:usage:end -->` 标记；确认这两个文件没有未提交改动（`git status --short README.md assets/dashboard.svg`）；运行 `events sync --json` 查看 `docs` 字段。 |
 | 需要迁移旧 skill-usage 数据 | 先运行 `usage migrate --dry-run --json`，确认计数后运行 `usage migrate --json`。 |
 
 ## 7. 相关文档
