@@ -302,7 +302,10 @@ scripts/bootstrap.sh --no-approve
 ```
 
 `bootstrap.sh` 在 repository 根的 `.skill-registry/` 下保存 registry、Git repo 和
-看板。registry 已有记录时默认不再自动审批，除非显式传 `--approve`。
+看板。脚本执行期间 registry 已有记录时默认不再自动审批，除非显式传 `--approve`；
+随后安装的 `skill-registry-automation.service` 会在文件系统事件触发时按 automation
+策略自动处理后续变更（可用 `automation install-service --no-enable` 或
+`automation run --no-auto-approve` 保留人工门禁）。
 
 平台会把可移植的技能库自举脚本写入 `<skills-root>/bootstrap.sh`，并随平台
 `bootstrap.sh` 自动刷新；也可手动执行：
@@ -330,6 +333,31 @@ cd ~/.agents/skills
 hook 与 Agent 链接恢复。
 
 ## 5. 自动化与 CI
+
+事件驱动自动闭环：
+
+```bash
+# 单次执行：扫描变化 → 自动审批策略 → 回填中心库 → Agent 链接
+skill-registry automation run --json
+
+# 常驻监听（默认由 bootstrap 安装为 skill-registry-automation.service）
+skill-registry automation watch --json
+skill-registry automation install-service --json
+
+# 保留人工审批，仅自动同步与 Agent 链接
+skill-registry automation run --no-auto-approve --json
+
+# 审批前增加外部候选评估器
+skill-registry automation run \
+  --candidate-evaluator-command "python evaluator.py" \
+  --evaluator-timeout 600 --json
+```
+
+`automation install-service` 默认把 `skill-registry-automation.service` 安装到
+systemd 用户目录并 `enable --now`；旧的 `skill-registry-sync.timer` 仍负责共享账本
+分片同步与 README/看板刷新。候选评估器通过 stdin 接收
+`asset_kind/asset_name/base_version/candidate_version/base_files/candidate_files/metadata`，
+stdout 返回 `{"approved": true|false, "reason": "..."}`。
 
 ```bash
 uv run ruff check .

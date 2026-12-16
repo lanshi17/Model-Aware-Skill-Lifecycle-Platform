@@ -5,14 +5,14 @@
 #   curl -fsSL https://raw.githubusercontent.com/lanshi17/SkillRegistry/master/scripts/install.sh | bash
 #
 # Override paths/URLs with:
-#   SKILL_REGISTRY_PLATFORM_DIR   (default: ~/.local/share/skill-registry-platform)
+#   SKILL_REGISTRY_PLATFORM_DIR   (default: ~/.local/share/skill-registry)
 #   SKILL_REGISTRY_PLATFORM_URL   (default: the platform GitHub URL)
 #   SKILL_REGISTRY_SKILLS_ROOT    (default: ~/.agents/skills)
 #   SKILL_REGISTRY_SKILLS_REPO    (default: try git@github.com:lanshi17/my-skills.git,
 #                                   then https://github.com/lanshi17/my-skills.git)
 set -euo pipefail
 
-PLATFORM_DIR="${SKILL_REGISTRY_PLATFORM_DIR:-$HOME/.local/share/skill-registry-platform}"
+PLATFORM_DIR="${SKILL_REGISTRY_PLATFORM_DIR:-$HOME/.local/share/skill-registry}"
 PLATFORM_URL="${SKILL_REGISTRY_PLATFORM_URL:-https://github.com/lanshi17/SkillRegistry.git}"
 SKILLS_ROOT="${SKILL_REGISTRY_SKILLS_ROOT:-$HOME/.agents/skills}"
 SKILLS_REPO="${SKILL_REGISTRY_SKILLS_REPO:-}"

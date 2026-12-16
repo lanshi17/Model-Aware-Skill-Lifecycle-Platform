@@ -270,7 +270,7 @@ uv run skill-registry visualize --output .skill-registry/dashboard.html
 - **Layer 1 · Management Platform（自研）**：Skill Manager（CRUD / Merge / Split）、Workflow Manager、Model Manager、Adapter Resolver（Core + Model Adapter）、Evolution Orchestrator（统一调用 AgentOpt 项目，管理实验、审批和发布）。
 - **Layer 2 · Microsoft AgentOpt（复用）**：SkillLens 技能分析、SkillOpt 技能优化、Resource2Skill 技能生成、EvalOpt 评价器优化；SkillOpt-Sleep 负责离线经验回放；FreeHand 负责 Harness 对照；EnvOpt 暂不接入主链路。
 - **Layer 3 · Execution Runtime（复用）**：Claude Code、Codex、OpenCode、AgentScope 及其他兼容 Agent；Agent Skills、MCP、Tools。`Harness` / `SubprocessHarness` 负责外部执行、任务集加载、回放聚合与六配置升级比较。
-- **自进化闭环**：用量 / 回放 / 评估信号 → `Optimizer` 协议与 `SubprocessOptimizer` 请求 → 外部优化器提案 → 校验、回放与独立审批 → 发布新版；提案绝不自动发布。
+- **自进化闭环**：用量 / 回放 / 评估信号 → `Optimizer` 协议与 `SubprocessOptimizer` 请求 → 外部优化器提案 → 校验、回放与审批策略（手动独立审批或 automation reviewer + 可选候选评估器）→ 发布新版；外部优化器不能绕过审批策略直接发布。
 - **可观测面**：本地事件账本、自动发现、审计、BM25 + usage-aware 检索、统计看板。
 - **存储面**：Git 内容仓库与版本 tag、SQLite/内存元数据注册表、目录型 `TraceStore`。
 
@@ -290,7 +290,7 @@ uv run skill-registry visualize --output .skill-registry/dashboard.html
 
 ## 设计原则
 
-- **发布门禁不可绕过**：`sync --apply`、`optimize`、外部 harness 都只产生候选；release 只能由独立审批推进。
+- **发布门禁不可绕过**：`sync --apply`、`optimize`、外部 harness 都只产生候选；手动模式 release 只能由独立审批推进，automation 模式则由配置的 reviewer 策略（可叠加候选评估器门禁）审批。
 - **不重复造运行时**：不内置模型 harness 或厂商优化器，只提供可注入的 subprocess JSON 协议。
 - **只追加审计，不删除历史**：回滚、退役、合并都保留内容、tag 与 provenance。
 - **不拼接 Markdown**：合并/拆分要求作者提供并通过校验的新 bundle，任务集覆盖必须可验证。
