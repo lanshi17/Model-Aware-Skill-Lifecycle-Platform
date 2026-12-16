@@ -224,7 +224,7 @@ def main() -> int:
     parser.add_argument(
         "--platform-dir",
         type=Path,
-        default=home / ".local" / "share" / "skill-lifecycle-platform",
+        default=home / ".local" / "share" / "skill-registry",
     )
     default_reviewer = os.environ.get("USER") or pwd.getpwuid(os.getuid()).pw_name
     parser.add_argument("--reviewer", default=default_reviewer)
