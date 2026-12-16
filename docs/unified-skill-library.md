@@ -197,6 +197,8 @@ skill-lifecycle events install-hook --json
 export SKILL_LIFECYCLE_SHARED_LEDGER=/path/to/shared/skill-lifecycle
 skill-lifecycle events install-hook --json   # 刷新 hook，开始双写本地与共享分片
 skill-lifecycle events share --json          # 补发本地账本中尚未进入共享分片的事件
+skill-lifecycle events sync --json           # 回补分片 → 提交 → pull --rebase → push
+skill-lifecycle events install-timer --json  # 安装 systemd 用户定时器，每 5 分钟自动 sync
 skill-lifecycle events summary --json        # 自动读取本地账本 + 共享分片并去重
 skill-lifecycle usage report --json          # 合并所有设备的读取/搜索事件
 skill-lifecycle usage report --local-only --json  # 只看本机数据
@@ -215,6 +217,16 @@ skill-lifecycle usage report --local-only --json  # 只看本机数据
 - `usage report --local-only` 不读取共享分片；默认配置下未设置共享目录时行为与之前一致。
 - `<skills-root>/.skill-lifecycle-shared/` 可随技能库 Git 仓库分发：其他机器拉取后目录
   存在即自动启用共享账本；把本机分片随技能库提交并推送即可共享本机新事件。
+- `events sync` 把本地账本回补进当前设备分片，仅提交共享账本目录（`git commit --only`），
+  然后 `git pull --rebase --autostash` 拉取其他设备分片并 `git push`；工作区其他未提交
+  改动保留不动，拉取冲突时中止 rebase 并原样保留本地状态。`--no-pull` / `--no-push`
+  可拆分步骤，`--json` 输出机器可读报告。
+- `events install-timer` 写入 `~/.config/systemd/user/skill-lifecycle-sync.{service,timer}`
+  并 `systemctl --user enable --now`，默认每 300 秒（`--interval-seconds`，最小 60）运行一次
+  `events sync`；无 systemd 环境可加 `--no-enable` 仅生成 unit 文件。
+- 检测到共享账本且系统有 user systemd 时，`events install-hook`（以及平台 `bootstrap.sh`）
+  会自动安装该定时器，无需手动执行 `events install-timer`；`SKILL_LIFECYCLE_SYNC_TIMER=0`
+  或 `bootstrap.sh --no-sync-timer` 可关闭自动安装。
 - `library install-bootstrap --sync-repo` 会在技能库仓库安装受管的
   `.git/hooks/post-merge`：后续 `git pull` 静默执行 `bootstrap.sh --no-repo-sync
   --no-approve`，刷新平台、CLI、hook 与共享账本配置；技能库 `bootstrap.sh` 也会对已安装
@@ -326,7 +338,7 @@ skill-lifecycle agents sync --dry-run --json
 | `agents sync` 报 `missing_sources` | 已发布技能的中心源目录不存在；恢复目录或回滚/退役该技能。 |
 | `audit --strict` 因 warning 失败 | 按 finding code 清理未托管、pending、旧 hook 或旧账本工件后再通过。 |
 | hook 未记录 `skill.read` | 运行 `events install-hook`；确认会话重新加载过 hook，或检查 `SKILL_LIFECYCLE_EVENTS` 是否设置为 off。 |
-| 多设备用量互相看不到 | 所有设备设置同一 `SKILL_LIFECYCLE_SHARED_LEDGER` 同步目录，运行 `events install-hook` 刷新 hook，并用 `events share --json` 补发历史事件；确认 `SKILL_LIFECYCLE_DEVICE` 各不相同。 |
+| 多设备用量互相看不到 | 所有设备设置同一 `SKILL_LIFECYCLE_SHARED_LEDGER` 同步目录，运行 `events install-hook` 刷新 hook，并用 `events sync --json`（或 `events share --json`）补发历史事件；确认 `SKILL_LIFECYCLE_DEVICE` 各不相同，定时同步可用 `events install-timer` 或 `systemctl --user status skill-lifecycle-sync.timer` 检查。 |
 | 需要迁移旧 skill-usage 数据 | 先运行 `usage migrate --dry-run --json`，确认计数后运行 `usage migrate --json`。 |
 
 ## 7. 相关文档

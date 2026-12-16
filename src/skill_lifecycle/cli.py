@@ -79,7 +79,10 @@ from skill_lifecycle.installed import (
     sync_installed,
 )
 from skill_lifecycle.library_bootstrap import install_library_bootstrap
-from skill_lifecycle.library_repo import install_library_bootstrap_in_repo
+from skill_lifecycle.library_repo import (
+    install_library_bootstrap_in_repo,
+    sync_shared_ledger_repo,
+)
 from skill_lifecycle.merge import MergeOutcome, MergeService, SplitOutcome
 from skill_lifecycle.optimization import (
     OptimizationError,
@@ -114,6 +117,7 @@ from skill_lifecycle.storage.records import (
 )
 from skill_lifecycle.storage.sqlite import SqliteMetadataRegistry
 from skill_lifecycle.storage.traces import DirectoryTraceStore
+from skill_lifecycle.timers import ensure_sync_timer, install_sync_timer
 from skill_lifecycle.usage import (
     SkillUsageStats,
     UsageError,
@@ -515,10 +519,21 @@ def _events_summary(args: argparse.Namespace) -> int:
 
 def _events_install_hook(args: argparse.Namespace) -> int:
     destination = install_hook(args.hook_dest)
+    timer = None
+    if args.hook_dest is None:
+        with suppress(LifecycleError, OSError):
+            timer = ensure_sync_timer()
     if args.json:
-        print(json.dumps({"hook": str(destination)}, indent=2, sort_keys=True))
+        payload: dict[str, object] = {"hook": str(destination)}
+        if timer is not None:
+            payload["timer"] = asdict(timer)
+        print(json.dumps(payload, indent=2, sort_keys=True))
     else:
         print(f"hook installed: {destination}")
+        if timer is not None:
+            print(
+                f"timer installed: {timer.timer} enabled={timer.enabled}"
+            )
     return 0
 
 
@@ -568,6 +583,48 @@ def _library_install_bootstrap(args: argparse.Namespace) -> int:
         if report is not None:
             for note in report.notes:
                 print(f"repo: {note}", file=sys.stderr)
+    return 0
+
+
+def _events_sync(args: argparse.Namespace) -> int:
+    root = _resolved_skills_root(args)
+    report = sync_shared_ledger_repo(
+        skills_root=root,
+        shared_ledger=args.shared_ledger,
+        event_log=args.event_log,
+        pull=not args.no_pull,
+        push=not args.no_push,
+    )
+    if args.json:
+        print(json.dumps(asdict(report), indent=2, sort_keys=True))
+        return 0
+    print(
+        f"shared={report.shared_ledger} shard={report.shard} "
+        f"added={report.added_events} git={report.is_git} "
+        f"committed={report.committed} pulled={report.pulled} "
+        f"pushed={report.pushed}"
+    )
+    for note in report.notes:
+        print(f"note: {note}", file=sys.stderr)
+    return 0
+
+
+def _events_install_timer(args: argparse.Namespace) -> int:
+    report = install_sync_timer(
+        interval_seconds=args.interval_seconds,
+        unit_dir=args.unit_dir,
+        executable=args.executable,
+        enable=not args.no_enable,
+    )
+    if args.json:
+        print(json.dumps(asdict(report), indent=2, sort_keys=True))
+        return 0
+    print(
+        f"service={report.service} timer={report.timer} "
+        f"enabled={report.enabled}"
+    )
+    for note in report.notes:
+        print(f"note: {note}", file=sys.stderr)
     return 0
 
 
@@ -2765,6 +2822,34 @@ def build_parser() -> argparse.ArgumentParser:
     _add_events_ledger_arguments(events_share)
     events_share.add_argument("--json", action="store_true")
     events_share.set_defaults(handler=_events_share)
+
+    events_sync = events_sub.add_parser(
+        "sync",
+        help=(
+            "publish local events to this device's shared shard, then "
+            "commit, pull --rebase, and push the library repository"
+        ),
+    )
+    _add_events_ledger_arguments(events_sync)
+    events_sync.add_argument(
+        "--no-pull", action="store_true", help="skip the git pull --rebase step"
+    )
+    events_sync.add_argument(
+        "--no-push", action="store_true", help="commit locally without pushing"
+    )
+    events_sync.add_argument("--json", action="store_true")
+    events_sync.set_defaults(handler=_events_sync)
+
+    events_timer = events_sub.add_parser(
+        "install-timer",
+        help="install a systemd user timer that runs `events sync` periodically",
+    )
+    events_timer.add_argument("--interval-seconds", type=int, default=300)
+    events_timer.add_argument("--unit-dir", type=Path)
+    events_timer.add_argument("--executable")
+    events_timer.add_argument("--no-enable", action="store_true")
+    events_timer.add_argument("--json", action="store_true")
+    events_timer.set_defaults(handler=_events_install_timer)
 
     library_parser = subparsers.add_parser(
         "library",
