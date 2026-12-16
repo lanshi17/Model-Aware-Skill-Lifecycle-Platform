@@ -46,13 +46,32 @@
 | [Resource2Skill](https://github.com/microsoft/Resource2Skill) | 技能生成 |
 | [EvalOpt](https://github.com/microsoft/EvalOpt) | 评价器优化 |
 
-补充：SkillOpt-Sleep 负责离线经验回放；FreeHand 负责 Harness 对照；EnvOpt 暂不接入主链路。
+补充：SkillOpt-Sleep 负责离线经验回放（由 `SkillOpt` 仓库内的 `skillopt-sleep` 提供）；FreeHand 负责 Harness 对照；EnvOpt 暂不接入主链路。
+
+#### Microsoft AgentOpt 上游子模块
+
+Microsoft AgentOpt 仓库通过 Git submodules 固定在 `third_party/microsoft-agentopt/`：
+
+| 子模块路径 | 上游仓库 | 用途 |
+| --- | --- | --- |
+| `third_party/microsoft-agentopt/SkillLens` | `microsoft/SkillLens` | 技能分析 |
+| `third_party/microsoft-agentopt/SkillOpt` | `microsoft/SkillOpt` | 技能优化；含 `skillopt-sleep` 离线经验回放 |
+| `third_party/microsoft-agentopt/Resource2Skill` | `microsoft/Resource2Skill` | 技能生成 |
+| `third_party/microsoft-agentopt/EvalOpt` | `microsoft/EvalOpt` | 评价器优化 |
+| `third_party/microsoft-agentopt/EnvOpt` | `microsoft/EnvOpt` | 环境优化（暂不接入主链路） |
+| `third_party/microsoft-agentopt/FreeHand` | `microsoft/FreeHand` | Harness 对照 |
+
+首次克隆时执行 `git clone --recurse-submodules ...`，已有仓库执行：
+
+```bash
+git submodule update --init --recursive --depth 1
+```
 
 ### Layer 3 · Execution Runtime（复用）
 
 Claude Code · Codex · OpenCode · AgentScope · 其他兼容 Agent；Agent Skills · MCP · Tools。
 
-仓库只提供协议、适配边界与候选治理；具体上游 wrapper 由外部提供，仓库不打包这些项目。
+上游源码通过 Git submodules 内置在 `third_party/microsoft-agentopt/`；平台自身发行包仍只包含 `src/skill_registry`，不把上游 Python 包装入依赖图。具体优化器/评估器 wrapper 仍通过外部命令接入，子模块源码可供本地包装器复用。
 
 ### 当前实现状态
 
@@ -60,10 +79,10 @@ Claude Code · Codex · OpenCode · AgentScope · 其他兼容 Agent；Agent Ski
 | --- | --- |
 | Layer 1 · Skill Manager / Workflow Manager / Model Manager / Adapter Resolver | **已实现**：导入、校验、版本、审批、回滚、merge/split、workflow 与 model 管理、Core + Adapter 解析 |
 | Layer 1 · Evolution Orchestrator | **已实现**：`EvolutionOrchestrator` 管理实验记录、外部组件调用、独立审批与发布；`evolution` CLI 已暴露完整流程 |
-| Layer 2 · SkillOpt / SkillOpt-Sleep | **已实现外部适配**：`SkillOptOptimizer` / `SkillOptSleepOptimizer` 与 `evolution optimize`；上游 wrapper 需外部传入命令 |
-| Layer 2 · SkillLens / Resource2Skill / EvalOpt | **已实现外部适配**：`SkillLensAnalyzer` / `Resource2SkillGenerator` / `EvalOptOptimizer` 及对应 CLI 实验命令 |
-| Layer 2 · FreeHand | **已实现外部接口**：`FreeHandHarness` 复用 `SubprocessHarness` JSON 协议（需外部 wrapper） |
-| Layer 2 · EnvOpt | **按设计不接入主链路** |
+| Layer 2 · SkillOpt / SkillOpt-Sleep | **已内置子模块 + 外部适配**：`third_party/microsoft-agentopt/SkillOpt`；`SkillOptOptimizer` / `SkillOptSleepOptimizer` 与 `evolution optimize`；wrapper 需外部传入命令 |
+| Layer 2 · SkillLens / Resource2Skill / EvalOpt | **已内置子模块 + 外部适配**：对应目录均在 `third_party/microsoft-agentopt/`；`SkillLensAnalyzer` / `Resource2SkillGenerator` / `EvalOptOptimizer` 及对应 CLI 实验命令 |
+| Layer 2 · FreeHand | **已内置子模块 + 外部接口**：`third_party/microsoft-agentopt/FreeHand`；`FreeHandHarness` 复用 `SubprocessHarness` JSON 协议（需外部 wrapper） |
+| Layer 2 · EnvOpt | **按设计不接入主链路**：源码已作为子模块内置在 `third_party/microsoft-agentopt/EnvOpt` |
 | Layer 3 · Claude / Codex / OpenCode / AgentScope | **已实现技能根管理**：运行态 profile、技能根发现与 symlink 同步；真实执行仍由外部 harness 提供 |
 | Layer 3 · MCP / Tools | **通过外部运行时复用**：仓库不内置 MCP 客户端或工具执行器，只保留 harness 协议边界 |
 
@@ -96,8 +115,9 @@ Claude Code · Codex · OpenCode · AgentScope · 其他兼容 Agent；Agent Ski
 前置：Python 3.11+、[uv](https://docs.astral.sh/uv/)、Git。
 
 ```bash
-git clone https://github.com/lanshi17/SkillRegistry.git
+git clone --recurse-submodules https://github.com/lanshi17/SkillRegistry.git
 cd SkillRegistry
+# 已有克隆补充子模块：git submodule update --init --recursive --depth 1
 uv sync
 
 # 可选：安装为全局命令，之后可直接运行 skill-registry
@@ -165,7 +185,7 @@ curl -fsSL https://raw.githubusercontent.com/lanshi17/SkillRegistry/master/scrip
 仓库自带 `scripts/bootstrap.sh`，会在仓库根目录创建 `.skill-registry/` 运行态。已被平台接管的技能库克隆到新机器后，默认执行即可完成初始化：
 
 ```bash
-git clone https://github.com/lanshi17/SkillRegistry.git
+git clone --recurse-submodules https://github.com/lanshi17/SkillRegistry.git
 cd SkillRegistry
 git clone <skills-library-url> ~/.agents/skills
 
@@ -261,6 +281,7 @@ uv run skill-registry visualize --output .skill-registry/dashboard.html
 | `src/skill_registry/events.py` / `usage.py` / `routing.py` | 事件账本、用量迁移/统计、BM25 + usage-aware 检索 |
 | `src/skill_registry/installed.py` / `agents.py` / `discovery.py` / `audit.py` | 技能库同步、多 Agent 链接、自动发现与审计 |
 | `src/skill_registry/visualization.py` | HTML / SVG 统计看板与六面板复杂组图 |
+| `third_party/microsoft-agentopt/` | Microsoft AgentOpt 上游 Git submodules：SkillLens、SkillOpt、Resource2Skill、EvalOpt、EnvOpt、FreeHand |
 | `skills/` / `workflows/` | 可运行的真实样例资产与评估任务集 |
 | `tests/` | 单元、CLI 与全生命周期样例集成测试 |
 

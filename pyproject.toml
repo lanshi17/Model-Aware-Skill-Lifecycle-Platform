@@ -27,6 +27,9 @@ skill-registry = "skill_registry.cli:main"
 [tool.hatch.build.targets.wheel]
 packages = ["src/skill_registry"]
 
+[tool.hatch.build]
+exclude = ["third_party"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
@@ -45,6 +48,7 @@ skip_covered = true
 target-version = "py311"
 line-length = 100
 src = ["src", "tests"]
+extend-exclude = ["third_party"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]

@@ -9,10 +9,27 @@
 | --- | --- | --- |
 | Layer 1 | Skill Manager / Workflow Manager / Model Manager / Adapter Resolver | 版本、审批、发布、回滚、merge/split、Core + Adapter 解析 |
 | Layer 1 | Evolution Orchestrator | 调用 AgentOpt 外部适配器，持久化实验，执行审批门禁与发布 |
-| Layer 2 | SkillLens / SkillOpt / Resource2Skill / EvalOpt | 通过 stdin/stdout JSON 协议调用外部 wrapper |
-| Layer 2 | SkillOpt-Sleep / FreeHand | 离线经验回放与 harness 对照；EnvOpt 暂不接入主链路 |
+| Layer 2 | SkillLens / SkillOpt / Resource2Skill / EvalOpt | 源码通过 git submodule 固定在 `third_party/microsoft-agentopt/`；通过 stdin/stdout JSON 协议调用外部 wrapper |
+| Layer 2 | SkillOpt-Sleep / FreeHand | SkillOpt-Sleep 位于 `third_party/microsoft-agentopt/SkillOpt`；FreeHand 单独子模块；EnvOpt 子模块已内置但暂不接入主链路 |
 | Layer 3 | Claude Code / Codex / OpenCode / AgentScope | 技能根发现、release-gated symlink 同步；运行时执行由外部 harness 提供 |
 | Layer 3 | Agent Skills / MCP / Tools | 作为外部运行时能力边界复用；仓库不内置 MCP 客户端或工具执行器 |
+
+## 1.1 Microsoft AgentOpt 子模块
+
+| 子模块 | 路径 |
+| --- | --- |
+| SkillLens | `third_party/microsoft-agentopt/SkillLens` |
+| SkillOpt（含 `skillopt-sleep`） | `third_party/microsoft-agentopt/SkillOpt` |
+| Resource2Skill | `third_party/microsoft-agentopt/Resource2Skill` |
+| EvalOpt | `third_party/microsoft-agentopt/EvalOpt` |
+| EnvOpt（暂不接入主链路） | `third_party/microsoft-agentopt/EnvOpt` |
+| FreeHand | `third_party/microsoft-agentopt/FreeHand` |
+
+初始化或更新子模块：
+
+```bash
+git submodule update --init --recursive --depth 1
+```
 
 ## 2. 实验账本
 

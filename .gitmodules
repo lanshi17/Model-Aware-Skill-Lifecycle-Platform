@@ -1,0 +1,18 @@
+[submodule "third_party/microsoft-agentopt/SkillLens"]
+	path = third_party/microsoft-agentopt/SkillLens
+	url = https://github.com/microsoft/SkillLens.git
+[submodule "third_party/microsoft-agentopt/SkillOpt"]
+	path = third_party/microsoft-agentopt/SkillOpt
+	url = https://github.com/microsoft/SkillOpt.git
+[submodule "third_party/microsoft-agentopt/EvalOpt"]
+	path = third_party/microsoft-agentopt/EvalOpt
+	url = https://github.com/microsoft/EvalOpt.git
+[submodule "third_party/microsoft-agentopt/EnvOpt"]
+	path = third_party/microsoft-agentopt/EnvOpt
+	url = https://github.com/microsoft/EnvOpt.git
+[submodule "third_party/microsoft-agentopt/FreeHand"]
+	path = third_party/microsoft-agentopt/FreeHand
+	url = https://github.com/microsoft/FreeHand.git
+[submodule "third_party/microsoft-agentopt/Resource2Skill"]
+	path = third_party/microsoft-agentopt/Resource2Skill
+	url = https://github.com/microsoft/Resource2Skill.git
