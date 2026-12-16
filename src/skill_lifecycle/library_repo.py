@@ -7,6 +7,12 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from skill_lifecycle.docs_sync import (
+    README_RELATIVE,
+    SVG_RELATIVE,
+    RepoDocsReport,
+    refresh_repo_docs,
+)
 from skill_lifecycle.domain.errors import LifecycleError
 from skill_lifecycle.events import (
     SharedLedgerShareResult,
@@ -271,16 +277,21 @@ class SharedLedgerSyncReport:
     commit: str | None = None
     pulled: bool = False
     pushed: bool = False
+    docs: RepoDocsReport | None = None
+    docs_commit: str | None = None
     notes: tuple[str, ...] = ()
 
 
-def _commit_shared_ledger(
-    repo: Path, relative_path: str
+def _commit_paths(
+    repo: Path,
+    paths: tuple[str, ...],
+    message: str,
+    label: str,
 ) -> tuple[bool, str | None, list[str]]:
-    status = _git(repo, "status", "--porcelain", "--", relative_path)
+    status = _git(repo, "status", "--porcelain", "--", *paths)
     if status.returncode != 0:
         detail = status.stderr.strip() or status.stdout.strip() or "git status failed"
-        return False, None, [f"could not inspect shared ledger: {detail}"]
+        return False, None, [f"could not inspect {label}: {detail}"]
     if not status.stdout.strip():
         return False, None, []
     email = _git(repo, "config", "user.email")
@@ -289,20 +300,20 @@ def _commit_shared_ledger(
         return (
             True,
             None,
-            ["shared ledger changed; commit skipped: git user identity is not configured"],
+            [f"{label} changed; commit skipped: git user identity is not configured"],
         )
-    added = _git(repo, "add", "--", relative_path)
+    added = _git(repo, "add", "--", *paths)
     if added.returncode != 0:
         detail = added.stderr.strip() or added.stdout.strip() or "git add failed"
-        return True, None, [f"could not stage shared ledger: {detail}"]
+        return True, None, [f"could not stage {label}: {detail}"]
     committed = _git(
         repo,
         "commit",
         "--only",
         "-m",
-        "chore(ledger): sync shared lifecycle ledger",
+        message,
         "--",
-        relative_path,
+        *paths,
     )
     if committed.returncode != 0:
         detail = (
@@ -310,7 +321,7 @@ def _commit_shared_ledger(
             or committed.stdout.strip()
             or "git commit failed"
         )
-        return True, None, [f"could not commit shared ledger: {detail}"]
+        return True, None, [f"could not commit {label}: {detail}"]
     sha = _git(repo, "rev-parse", "HEAD")
     return True, sha.stdout.strip() or None, []
 
@@ -324,6 +335,44 @@ def _pull_rebase(repo: Path) -> tuple[bool, list[str]]:
     # Abort an in-progress rebase/autostash so the worktree is left intact.
     _git(repo, "rebase", "--abort")
     return False, notes
+
+
+def _refresh_docs_in_repo(
+    repo: Path,
+    root: Path,
+    shared_dir: Path,
+    event_log: Path | str | None,
+    notes: list[str],
+) -> tuple[RepoDocsReport | None, str | None]:
+    dirty = _git(
+        repo, "status", "--porcelain", "--", README_RELATIVE, SVG_RELATIVE
+    )
+    if dirty.returncode != 0:
+        detail = dirty.stderr.strip() or dirty.stdout.strip() or "git status failed"
+        notes.append(f"could not inspect docs before refresh: {detail}")
+        return None, None
+    if dirty.stdout.strip():
+        notes.append(
+            "skipped doc refresh: README.md or assets/dashboard.svg has uncommitted changes"
+        )
+        return None, None
+    try:
+        docs = refresh_repo_docs(
+            root, event_log=event_log, shared_ledger=shared_dir
+        )
+    except (LifecycleError, OSError) as exc:
+        notes.append(f"could not refresh docs: {exc}")
+        return None, None
+    if not (docs.readme_changed or docs.svg_changed):
+        return docs, None
+    _, docs_commit, docs_notes = _commit_paths(
+        repo,
+        (README_RELATIVE, SVG_RELATIVE),
+        "docs(readme): refresh usage stats and dashboard",
+        "generated docs",
+    )
+    notes.extend(docs_notes)
+    return docs, docs_commit
 
 
 def sync_shared_ledger_repo(
@@ -372,11 +421,27 @@ def sync_shared_ledger_repo(
             upstream=upstream,
             notes=tuple(notes),
         )
-    changed, commit, commit_notes = _commit_shared_ledger(repo, relative)
+    changed, commit, commit_notes = _commit_paths(
+        repo,
+        (relative,),
+        "chore(ledger): sync shared lifecycle ledger",
+        "shared ledger",
+    )
     committed_flag = commit is not None
     notes.extend(commit_notes)
     pulled = False
     pushed = False
+    can_continue = True
+    if branch is not None and upstream is not None and pull:
+        pulled, pull_notes = _pull_rebase(repo)
+        notes.extend(pull_notes)
+        can_continue = pulled
+    docs: RepoDocsReport | None = None
+    docs_commit: str | None = None
+    if can_continue:
+        docs, docs_commit = _refresh_docs_in_repo(
+            repo, root, shared_dir, event_log, notes
+        )
     if branch is None or upstream is None:
         if committed_flag:
             notes.append("shared ledger committed; push skipped: no upstream branch")
@@ -391,13 +456,12 @@ def sync_shared_ledger_repo(
             changed=changed,
             committed=committed_flag,
             commit=commit,
+            pulled=pulled,
+            docs=docs,
+            docs_commit=docs_commit,
             notes=tuple(notes),
         )
-    can_push = True
-    if pull:
-        pulled, pull_notes = _pull_rebase(repo)
-        notes.extend(pull_notes)
-        can_push = pulled
+    can_push = can_continue
     if push and can_push:
         ahead = _git(repo, "rev-list", "--count", f"{upstream}..HEAD")
         pending = (
@@ -429,5 +493,7 @@ def sync_shared_ledger_repo(
         commit=commit,
         pulled=pulled,
         pushed=pushed,
+        docs=docs,
+        docs_commit=docs_commit,
         notes=tuple(notes),
     )

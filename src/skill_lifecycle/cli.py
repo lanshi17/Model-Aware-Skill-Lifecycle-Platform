@@ -598,11 +598,17 @@ def _events_sync(args: argparse.Namespace) -> int:
     if args.json:
         print(json.dumps(asdict(report), indent=2, sort_keys=True))
         return 0
+    docs = report.docs
+    docs_text = (
+        f"readme={docs.readme_changed} svg={docs.svg_changed}"
+        if docs is not None
+        else "skipped"
+    )
     print(
         f"shared={report.shared_ledger} shard={report.shard} "
         f"added={report.added_events} git={report.is_git} "
         f"committed={report.committed} pulled={report.pulled} "
-        f"pushed={report.pushed}"
+        f"pushed={report.pushed} docs=({docs_text})"
     )
     for note in report.notes:
         print(f"note: {note}", file=sys.stderr)

@@ -37,7 +37,7 @@
 | 发布与回滚 | 候选必须经独立审批才发布；回滚保留历史与审计记录；退役不删除内容 | `approve` / `rollback` / `retire` / `diff` |
 | 多 Agent 分发 | 只向 Claude Code、Codex、OpenCode 链接 active 且已 release 的技能，自动清理悬空链接 | `agents status` / `agents sync` |
 | 自动发现与审计 | 发现中心库、Agent 根中的 managed / linked / unmanaged / broken / duplicate 技能；检查内容漂移、链接、hook、账本与遗留工件 | `discover` / `audit --strict` |
-| 检索与用量 | BM25 检索可融合 usage signals；事件账本记录 `read` / `search` / 生命周期变化；多设备共享账本支持环境变量或技能库内 `.skill-lifecycle-shared/` 自动发现，拉取后由 post-merge hook 自动刷新；`events sync` 回补并提交推送分片，`events install-timer` 安装定时同步；支持旧 usage 迁移 | `search` / `usage report` / `usage migrate` / `events share` / `events sync` / `events install-timer` |
+| 检索与用量 | BM25 检索可融合 usage signals；事件账本记录 `read` / `search` / 生命周期变化；多设备共享账本支持环境变量或技能库内 `.skill-lifecycle-shared/` 自动发现，拉取后由 post-merge hook 自动刷新；`events sync` 回补并提交推送分片，并按 `<!-- skill-lifecycle:usage:start/end -->` 标记刷新 README 使用统计与 `assets/dashboard.svg`，`events install-timer` 安装定时同步；支持旧 usage 迁移 | `search` / `usage report` / `usage migrate` / `events share` / `events sync` / `events install-timer` |
 | 统计可视化 | 自包含 HTML 仪表盘或独立 SVG 复杂组图，汇总用量、活跃度、Agent 分布、管理状态与审计结果 | `visualize` |
 | 资产与工作流 | Skill / Workflow / Model 注册表、Git 内容仓库与版本 tag、Core+Adapter 解析、merge/split 计划与依赖校验 | `workflow` / `model` / `merge` / `split` |
 | 执行与进化 | 外部 harness 回放、六配置模型升级比较、优化器 subprocess 协议、trace payload 持久化；优化结果只写 pending candidate | `evaluate` / `optimize` |

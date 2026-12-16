@@ -221,6 +221,12 @@ skill-lifecycle usage report --local-only --json  # 只看本机数据
   然后 `git pull --rebase --autostash` 拉取其他设备分片并 `git push`；工作区其他未提交
   改动保留不动，拉取冲突时中止 rebase 并原样保留本地状态。`--no-pull` / `--no-push`
   可拆分步骤，`--json` 输出机器可读报告。
+- 拉取后 `events sync` 还会刷新技能库 README 中 `<!-- skill-lifecycle:usage:start -->` 与
+  `<!-- skill-lifecycle:usage:end -->` 之间的使用统计表（总计、Top 10 技能、最近使用日期），
+  并用同一份合并账本重绘 `assets/dashboard.svg`，把两者单独提交为
+  `docs(readme): refresh usage stats and dashboard` 随分片一起推送；数据未变化时不产生提交。
+  README 没有这两个标记时跳过文档刷新；`README.md` 或 `assets/dashboard.svg` 存在未提交
+  改动时也会跳过并保留用户改动，只同步账本分片。
 - `events install-timer` 写入 `~/.config/systemd/user/skill-lifecycle-sync.{service,timer}`
   并 `systemctl --user enable --now`，默认每 300 秒（`--interval-seconds`，最小 60）运行一次
   `events sync`；无 systemd 环境可加 `--no-enable` 仅生成 unit 文件。
@@ -351,6 +357,7 @@ skill-lifecycle agents sync --dry-run --json
 | `audit --strict` 因 warning 失败 | 按 finding code 清理未托管、pending、旧 hook 或旧账本工件后再通过。 |
 | hook 未记录 `skill.read` | 运行 `events install-hook`；确认会话重新加载过 hook，或检查 `SKILL_LIFECYCLE_EVENTS` 是否设置为 off。 |
 | 多设备用量互相看不到 | 所有设备设置同一 `SKILL_LIFECYCLE_SHARED_LEDGER` 同步目录，运行 `events install-hook` 刷新 hook，并用 `events sync --json`（或 `events share --json`）补发历史事件；确认 `SKILL_LIFECYCLE_DEVICE` 各不相同，定时同步可用 `events install-timer` 或 `systemctl --user status skill-lifecycle-sync.timer` 检查。 |
+| README 使用统计或 dashboard.svg 不更新 | 确认 README 含 `<!-- skill-lifecycle:usage:start -->` / `<!-- skill-lifecycle:usage:end -->` 标记；确认这两个文件没有未提交改动（`git status --short README.md assets/dashboard.svg`）；运行 `events sync --json` 查看 `docs` 字段。 |
 | 需要迁移旧 skill-usage 数据 | 先运行 `usage migrate --dry-run --json`，确认计数后运行 `usage migrate --json`。 |
 
 ## 7. 相关文档

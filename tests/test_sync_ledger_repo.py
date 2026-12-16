@@ -120,7 +120,7 @@ def test_sync_shared_ledger_commits_pulls_and_pushes(
     assert report.committed is True
     assert report.pulled is True
     assert report.pushed is True
-    assert report.notes == ()
+    assert any("skipped doc refresh" in note for note in report.notes)
     assert (repo / "README.md").read_text(encoding="utf-8") == "local edit\n"
     assert (shared / "dev-a.jsonl").is_file()
     tracked = _git(remote, "ls-tree", "-r", "--name-only", "main").splitlines()
