@@ -7,24 +7,24 @@ from pathlib import Path
 
 import pytest
 
-from agent_opt.domain.revision import (
+from skill_registry.domain.revision import (
     AssetKind,
     CandidateRevision,
     ReleaseState,
 )
-from agent_opt.domain.types import ContentRef
-from agent_opt.events import EventKind, EventLedger
-from agent_opt.installed import (
+from skill_registry.domain.types import ContentRef
+from skill_registry.events import EventKind, EventLedger
+from skill_registry.installed import (
     InstalledSkillsError,
     inspect_skill_directory,
     next_version,
     scan_installed,
     sync_installed,
 )
-from agent_opt.service import SkillServiceError
-from agent_opt.storage.git import GitContentStore
-from agent_opt.storage.records import SkillRecord
-from agent_opt.storage.sqlite import SqliteMetadataRegistry
+from skill_registry.service import SkillServiceError
+from skill_registry.storage.git import GitContentStore
+from skill_registry.storage.records import SkillRecord
+from skill_registry.storage.sqlite import SqliteMetadataRegistry
 
 
 def _write_skill(root: Path, name: str, body: str = "Use it.") -> Path:
@@ -51,7 +51,7 @@ def test_scan_installed_reports_unreadable_skill_directory(
     def fail_read(_: Path) -> dict[str, str | bytes]:
         raise OSError("permission denied")
 
-    monkeypatch.setattr("agent_opt.installed.load_skill_directory", fail_read)
+    monkeypatch.setattr("skill_registry.installed.load_skill_directory", fail_read)
     skill = inspect_skill_directory(skill_dir)
     assert skill.valid is False
     assert "could not read skill directory" in (skill.error or "")
@@ -121,7 +121,7 @@ def test_sync_installed_records_import_failure_event(
         raise SkillServiceError("import exploded")
 
     monkeypatch.setattr(
-        "agent_opt.installed.SkillService.import_skill",
+        "skill_registry.installed.SkillService.import_skill",
         fail_import,
     )
     with SqliteMetadataRegistry(database) as registry:

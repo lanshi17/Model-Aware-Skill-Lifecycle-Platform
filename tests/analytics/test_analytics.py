@@ -15,19 +15,19 @@ from typing import Any
 
 import pytest
 
-from agent_opt.analytics.ingest import ingest_directory
-from agent_opt.analytics.metrics import (
+from skill_registry.analytics.ingest import ingest_directory
+from skill_registry.analytics.metrics import (
     COST_ABS_TOLERANCE,
     QUALITY_ABS_TOLERANCE,
     SUCCESS_ABS_TOLERANCE,
 )
-from agent_opt.analytics.report import build_analysis, write_report
-from agent_opt.analytics.store import AnalysisStore
-from agent_opt.cli import main
-from agent_opt.demo.synthetic import generate_dataset
-from agent_opt.domain.evaluation import NEW_MODEL_CONFIGS, RunConfig
-from agent_opt.execution.models import HarnessOutcome
-from agent_opt.execution.replay import aggregate
+from skill_registry.analytics.report import build_analysis, write_report
+from skill_registry.analytics.store import AnalysisStore
+from skill_registry.cli import main
+from skill_registry.demo.synthetic import generate_dataset
+from skill_registry.domain.evaluation import NEW_MODEL_CONFIGS, RunConfig
+from skill_registry.execution.models import HarnessOutcome
+from skill_registry.execution.replay import aggregate
 
 _FIXED_NOW = datetime(2026, 1, 1, tzinfo=UTC)
 

@@ -1,4 +1,4 @@
-"""Automatic discovery and agent-opt auditing."""
+"""Automatic discovery and skill-registry auditing."""
 
 from __future__ import annotations
 
@@ -10,8 +10,8 @@ from typing import Any
 
 import pytest
 
-from agent_opt.cli import main
-from agent_opt.events import hook_source
+from skill_registry.cli import main
+from skill_registry.events import hook_source
 
 
 def _write_skill(root: Path, name: str) -> Path:
@@ -78,7 +78,7 @@ def _find_skill(
 
 
 def _install_hook() -> Path:
-    target = Path(os.environ["AGENT_OPT_HOOK_DST"])
+    target = Path(os.environ["SKILL_REGISTRY_HOOK_DST"])
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(hook_source(), target)
     return target
@@ -108,7 +108,7 @@ def test_discover_reports_managed_linked_unmanaged_and_duplicates(
     _write_skill(claude, "extra")
     _write_skill(codex, "extra")
     monkeypatch.setenv(
-        "AGENT_OPT_AGENT_ROOTS",
+        "SKILL_REGISTRY_AGENT_ROOTS",
         json.dumps({"claude": str(claude), "codex": str(codex)}),
     )
 
@@ -156,14 +156,14 @@ def test_audit_clean_library_passes_strict(
     alpha = _write_skill(root, "alpha")
     repo = tmp_path / "repo"
     database = tmp_path / "registry.db"
-    event_log = Path(os.environ["AGENT_OPT_EVENTS"])
+    event_log = Path(os.environ["SKILL_REGISTRY_EVENTS"])
     _import_skill(alpha, repo=repo, database=database, approve=True)
     capsys.readouterr()
     claude = tmp_path / "claude-skills"
     claude.mkdir()
     (claude / "alpha").symlink_to(root / "alpha", target_is_directory=True)
     monkeypatch.setenv(
-        "AGENT_OPT_AGENT_ROOTS",
+        "SKILL_REGISTRY_AGENT_ROOTS",
         json.dumps({"claude": str(claude)}),
     )
     _install_hook()
@@ -215,10 +215,10 @@ def test_audit_reports_drift_links_unmanaged_and_ledger_issues(
     (claude / "ghost").symlink_to(root / "ghost", target_is_directory=True)
     _write_skill(claude, "extra")
     monkeypatch.setenv(
-        "AGENT_OPT_AGENT_ROOTS",
+        "SKILL_REGISTRY_AGENT_ROOTS",
         json.dumps({"claude": str(claude)}),
     )
-    hook_target = Path(os.environ["AGENT_OPT_HOOK_DST"])
+    hook_target = Path(os.environ["SKILL_REGISTRY_HOOK_DST"])
     hook_target.unlink(missing_ok=True)
     (root / ".skill-usage.jsonl").write_text("{}\n", encoding="utf-8")
     event_log.write_text("not json\n", encoding="utf-8")

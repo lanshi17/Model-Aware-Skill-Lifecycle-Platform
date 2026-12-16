@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from agent_opt.spec.skill_md import (
+from skill_registry.spec.skill_md import (
     SkillDocument,
     SkillFrontmatter,
     parse_skill_markdown,

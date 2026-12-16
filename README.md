@@ -1,4 +1,4 @@
-# AgentOpt
+# SkillRegistry
 
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![Local-first](https://img.shields.io/badge/local--first-yes-0ea5e9)
@@ -11,7 +11,7 @@
 
 采用三层结构：**Management Platform（自研）** 管理 Skill / Workflow / Model、Adapter Resolver 与 Evolution Orchestrator；**Microsoft AgentOpt（复用）** 提供技能分析、优化、生成与评价器优化；**Execution Runtime（复用）** 接入 Claude Code、Codex、OpenCode、AgentScope 及其他兼容 Agent。
 
-![AgentOpt Dashboard](docs/assets/dashboard.svg)
+![SkillRegistry Dashboard](docs/assets/dashboard.svg)
 
 ## 为什么需要它
 
@@ -84,7 +84,7 @@ Claude Code · Codex · OpenCode · AgentScope · 其他兼容 Agent；Agent Ski
 | 发布与回滚 | 候选必须经独立审批才发布；回滚保留历史与审计记录；退役不删除内容 | `approve` / `rollback` / `retire` / `diff` |
 | 多 Agent 分发 | 向 Claude Code、Codex、OpenCode、AgentScope 等已存在技能根链接 active 且已 release 的技能，自动清理悬空链接 | `agents status` / `agents sync` |
 | 自动发现与审计 | 发现中心库、Agent 根中的 managed / linked / unmanaged / broken / duplicate 技能；检查内容漂移、链接、hook、账本与遗留工件 | `discover` / `audit --strict` |
-| 检索与用量 | BM25 检索可融合 usage signals；事件账本记录 `read` / `search` / 生命周期变化；多设备共享账本支持环境变量或技能库内 `.agent-opt-shared/` 自动发现，拉取后由 post-merge hook 自动刷新；支持旧 usage 迁移 | `search` / `usage report` / `usage migrate` / `events share` |
+| 检索与用量 | BM25 检索可融合 usage signals；事件账本记录 `read` / `search` / 生命周期变化；多设备共享账本支持环境变量或技能库内 `.skill-registry-shared/` 自动发现，拉取后由 post-merge hook 自动刷新；支持旧 usage 迁移 | `search` / `usage report` / `usage migrate` / `events share` |
 | 统计可视化 | 自包含 HTML 仪表盘或独立 SVG 复杂组图，汇总用量、活跃度、Agent 分布、管理状态与审计结果 | `visualize` |
 | 资产与工作流 | Skill / Workflow / Model 注册表、Git 内容仓库与版本 tag、Core+Adapter 解析、merge/split 计划与依赖校验 | `workflow` / `model` / `merge` / `split` |
 | 执行与进化 | 外部 harness 回放、六配置模型升级比较、优化器 subprocess 协议、trace payload 持久化；优化结果只写 pending candidate | `evaluate` / `optimize` |
@@ -96,67 +96,67 @@ Claude Code · Codex · OpenCode · AgentScope · 其他兼容 Agent；Agent Ski
 前置：Python 3.11+、[uv](https://docs.astral.sh/uv/)、Git。
 
 ```bash
-git clone https://github.com/lanshi17/AgentOpt.git
-cd AgentOpt
+git clone https://github.com/lanshi17/SkillRegistry.git
+cd SkillRegistry
 uv sync
 
-# 可选：安装为全局命令，之后可直接运行 agent-opt
+# 可选：安装为全局命令，之后可直接运行 skill-registry
 uv tool install --editable .
 
 # 验证内置的真实样例 Skill
-uv run agent-opt validate skills/medical-literature
+uv run skill-registry validate skills/medical-literature
 
 # 生成自包含 HTML 看板
-uv run agent-opt visualize --output .agent-opt/dashboard.html
+uv run skill-registry visualize --output .skill-registry/dashboard.html
 
 # 查看可复用的 AgentOpt 组件与执行运行时
-uv run agent-opt agentopt list
-uv run agent-opt runtimes list
+uv run skill-registry agentopt list
+uv run skill-registry runtimes list
 ```
 
 ## 自进化实验
 
 `evolution` 命令组把 AgentOpt 家族外部工具统一纳入实验、审批和发布流程；实验记录保存在
-`.agent-opt/experiments.db`（可用 `--experiments-db` 覆盖）。
+`.skill-registry/experiments.db`（可用 `--experiments-db` 覆盖）。
 
 ```bash
 # SkillOpt / SkillOpt-Sleep 优化实验：只暂存 pending candidate
-uv run agent-opt evolution optimize medical-literature \
+uv run skill-registry evolution optimize medical-literature \
   --component skill-opt \
   --optimizer-command "python path/to/skillopt-wrapper.py"
 
 # SkillLens 技能分析实验
-uv run agent-opt evolution analyze medical-literature \
+uv run skill-registry evolution analyze medical-literature \
   --lens-command "python path/to/skilllens-wrapper.py" --json
 
 # Resource2Skill 生成新 Skill，暂存为 pending candidate
-uv run agent-opt evolution generate new-skill --version 0.1.0 \
+uv run skill-registry evolution generate new-skill --version 0.1.0 \
   --resource notes.md \
   --generator-command "python path/to/resource2skill-wrapper.py"
 
 # EvalOpt 评价器优化实验
-uv run agent-opt evolution optimize-evaluator \
+uv run skill-registry evolution optimize-evaluator \
   --task-set path/to/task-set \
   --evaluator-spec evaluator-spec.json \
   --evalopt-command "python path/to/evalopt-wrapper.py"
 
 # 查看实验并执行独立审批门禁
-uv run agent-opt evolution list --json
-uv run agent-opt evolution show <experiment-id> --json
-uv run agent-opt evolution decide <experiment-id> --reviewer <name>
+uv run skill-registry evolution list --json
+uv run skill-registry evolution show <experiment-id> --json
+uv run skill-registry evolution decide <experiment-id> --reviewer <name>
 ```
 
 上游 SkillLens / SkillOpt / Resource2Skill / EvalOpt / SkillOpt-Sleep / FreeHand 的具体 wrapper
-仍由外部提供；`agent-opt` 负责 JSON 协议、实验记录、候选校验、回放评估、审批与发布。
+仍由外部提供；`skill-registry` 负责 JSON 协议、实验记录、候选校验、回放评估、审批与发布。
 详见 [docs/evolution-orchestrator.md](docs/evolution-orchestrator.md)。
 
 ## 全新机器一键初始化
 
-仓库自带 `scripts/bootstrap.sh`，会在仓库根目录创建 `.agent-opt/` 运行态。已被平台接管的技能库克隆到新机器后，默认执行即可完成初始化：
+仓库自带 `scripts/bootstrap.sh`，会在仓库根目录创建 `.skill-registry/` 运行态。已被平台接管的技能库克隆到新机器后，默认执行即可完成初始化：
 
 ```bash
-git clone https://github.com/lanshi17/AgentOpt.git
-cd AgentOpt
+git clone https://github.com/lanshi17/SkillRegistry.git
+cd SkillRegistry
 git clone <skills-library-url> ~/.agents/skills
 
 # 安装 CLI、扫描克隆的技能库、发布初始候选、安装 hook、链接 Agent 根、发现并审计
@@ -171,36 +171,36 @@ scripts/bootstrap.sh --reviewer YOUR_NAME
 - 首次初始化（registry 不存在或为空）会自动审批本次 `sync --apply` 暂存的候选，使已接管技能库在克隆后直接恢复为 released 并分发到已安装的 Agent 根。
 - registry 已有记录时，默认只暂存变更；后续变更仍需显式 `approve`，或用 `--approve` 让脚本审批本次暂存候选。
 - 使用 `--no-approve`（或 `--stage-only`）可在首次初始化时也保留人工审批门禁。
-- 自动审批记录的 reviewer 默认为 `$AGENT_OPT_REVIEWER` 或 `$USER`。
+- 自动审批记录的 reviewer 默认为 `$SKILL_REGISTRY_REVIEWER` 或 `$USER`。
 
 平台统一管理技能库自举脚本：`scripts/bootstrap.sh` 会调用
-`agent-opt library install-bootstrap --sync-repo` 把可移植启动器写入
+`skill-registry library install-bootstrap --sync-repo` 把可移植启动器写入
 `<skills-root>/bootstrap.sh`；若技能库本身是 Git 仓库，init 会自动拉取（工作区干净时）、
 只提交该启动器变更并推送到上游分支（可用 `--no-repo-sync` 关闭）。
-设置 `AGENT_OPT_SKILLS_REPO` 可在技能库根目录缺失或为空时自动克隆技能库仓库。
+设置 `SKILL_REGISTRY_SKILLS_REPO` 可在技能库根目录缺失或为空时自动克隆技能库仓库。
 手动刷新可运行
-`uv run agent-opt library install-bootstrap --skills-root ~/.agents/skills --sync-repo`。
+`uv run skill-registry library install-bootstrap --skills-root ~/.agents/skills --sync-repo`。
 如果新机器只拉取了技能库，可在技能库根目录直接运行 `./bootstrap.sh`，它会自动克隆本平台并执行上述初始化。
 
 接管你现有的技能库（默认 `~/.agents/skills/`）：
 
 ```bash
 # 1. 查看并暂存安装目录变化
-uv run agent-opt sync --dry-run --json
-uv run agent-opt sync --apply --json
+uv run skill-registry sync --dry-run --json
+uv run skill-registry sync --apply --json
 
 # 2. 审批并发布候选版本
-uv run agent-opt approve SKILL_NAME 0.1.0 --reviewer YOUR_NAME --reason "initial import"
+uv run skill-registry approve SKILL_NAME 0.1.0 --reviewer YOUR_NAME --reason "initial import"
 
 # 3. 分发到 Claude / Codex 技能根并安装读取 hook
-uv run agent-opt agents status --json
-uv run agent-opt agents sync --json
-uv run agent-opt events install-hook
+uv run skill-registry agents status --json
+uv run skill-registry agents sync --json
+uv run skill-registry events install-hook
 
 # 4. 发现、审计与可视化
-uv run agent-opt discover --json
-uv run agent-opt audit --strict --json
-uv run agent-opt visualize --output .agent-opt/dashboard.html
+uv run skill-registry discover --json
+uv run skill-registry audit --strict --json
+uv run skill-registry visualize --output .skill-registry/dashboard.html
 ```
 
 ## 架构
@@ -234,22 +234,22 @@ uv run agent-opt visualize --output .agent-opt/dashboard.html
 - **不重复造运行时**：不内置模型 harness 或厂商优化器，只提供可注入的 subprocess JSON 协议。
 - **只追加审计，不删除历史**：回滚、退役、合并都保留内容、tag 与 provenance。
 - **不拼接 Markdown**：合并/拆分要求作者提供并通过校验的新 bundle，任务集覆盖必须可验证。
-- **本地优先**：默认数据在 `~/.agents/skills/` 与 `.agent-opt/`，事件 hook 只记录 `read skill://<name>`，不阻塞调用；多设备共享账本通过 `AGENT_OPT_SHARED_LEDGER` 指向同步目录并按设备分片追加。
+- **本地优先**：默认数据在 `~/.agents/skills/` 与 `.skill-registry/`，事件 hook 只记录 `read skill://<name>`，不阻塞调用；多设备共享账本通过 `SKILL_REGISTRY_SHARED_LEDGER` 指向同步目录并按设备分片追加。
 - **用量是评审信号，不是自动发布条件**：调用次数、搜索偏向与 usage score 进入检索和优化反馈，最终仍由回放与审批把关。
 
 ## 项目结构
 
 | 路径 | 内容 |
 | --- | --- |
-| `src/agent_opt/domain/` | 无框架依赖的模型、状态机、merge/split、workflow DAG |
-| `src/agent_opt/spec/` | `SKILL.md`、adapter、bundle 与 workflow JSON 校验 |
-| `src/agent_opt/storage/` | Git 内容仓库、SQLite/内存注册表、目录 trace store |
-| `src/agent_opt/execution/` | harness 协议、任务集、回放与六配置升级比较 |
-| `src/agent_opt/optimization/` | 优化器协议、subprocess 适配与候选暂存 |
-| `src/agent_opt/analytics/` | ingest、隔离、lift、跨模型比较、报告与迁移 |
-| `src/agent_opt/events.py` / `usage.py` / `routing.py` | 事件账本、用量迁移/统计、BM25 + usage-aware 检索 |
-| `src/agent_opt/installed.py` / `agents.py` / `discovery.py` / `audit.py` | 技能库同步、多 Agent 链接、自动发现与审计 |
-| `src/agent_opt/visualization.py` | HTML / SVG 统计看板与六面板复杂组图 |
+| `src/skill_registry/domain/` | 无框架依赖的模型、状态机、merge/split、workflow DAG |
+| `src/skill_registry/spec/` | `SKILL.md`、adapter、bundle 与 workflow JSON 校验 |
+| `src/skill_registry/storage/` | Git 内容仓库、SQLite/内存注册表、目录 trace store |
+| `src/skill_registry/execution/` | harness 协议、任务集、回放与六配置升级比较 |
+| `src/skill_registry/optimization/` | 优化器协议、subprocess 适配与候选暂存 |
+| `src/skill_registry/analytics/` | ingest、隔离、lift、跨模型比较、报告与迁移 |
+| `src/skill_registry/events.py` / `usage.py` / `routing.py` | 事件账本、用量迁移/统计、BM25 + usage-aware 检索 |
+| `src/skill_registry/installed.py` / `agents.py` / `discovery.py` / `audit.py` | 技能库同步、多 Agent 链接、自动发现与审计 |
+| `src/skill_registry/visualization.py` | HTML / SVG 统计看板与六面板复杂组图 |
 | `skills/` / `workflows/` | 可运行的真实样例资产与评估任务集 |
 | `tests/` | 单元、CLI 与全生命周期样例集成测试 |
 
@@ -275,4 +275,4 @@ CI 等价命令对应 `.github/workflows/ci.yml`：`uv sync --locked` → ruff �
 - 仓库开发与契约说明：[AGENTS.md](AGENTS.md)
 - 真实样例 Skill：[skills/medical-literature](skills/medical-literature)、[skills/clinical-trial-extraction](skills/clinical-trial-extraction)
 - 样例 Workflow：[workflows/clinical-evidence-review/workflow.json](workflows/clinical-evidence-review/workflow.json)
-- CLI 总览：`uv run agent-opt --help`
+- CLI 总览：`uv run skill-registry --help`

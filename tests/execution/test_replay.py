@@ -6,14 +6,14 @@ from pathlib import Path
 
 import pytest
 
-from agent_opt.execution.models import (
+from skill_registry.execution.models import (
     HarnessOutcome,
     HarnessRequest,
     TaskCase,
     TaskSet,
 )
-from agent_opt.execution.replay import aggregate, replay
-from agent_opt.storage.traces import DirectoryTraceStore
+from skill_registry.execution.replay import aggregate, replay
+from skill_registry.storage.traces import DirectoryTraceStore
 
 
 class FakeHarness:

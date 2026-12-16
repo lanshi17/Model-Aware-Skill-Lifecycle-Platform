@@ -7,24 +7,24 @@ from pathlib import Path
 
 import pytest
 
-from agent_opt.domain.errors import (
+from skill_registry.domain.errors import (
     DecisionMismatchError,
     RollbackError,
 )
-from agent_opt.domain.revision import (
+from skill_registry.domain.revision import (
     ApprovalDecision,
     AssetKind,
     ValidationOutcome,
 )
-from agent_opt.service import (
+from skill_registry.service import (
     CandidateNotFoundError,
     SkillConflictError,
     SkillNotFoundError,
     SkillService,
 )
-from agent_opt.spec.report import SkillValidationError
-from agent_opt.storage.git import GitContentStore
-from agent_opt.storage.memory import InMemoryMetadataRegistry
+from skill_registry.spec.report import SkillValidationError
+from skill_registry.storage.git import GitContentStore
+from skill_registry.storage.memory import InMemoryMetadataRegistry
 
 _NAME = "medical-literature"
 _NOW = datetime(2026, 1, 1, tzinfo=UTC)

@@ -5,15 +5,15 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import Path
 
-from agent_opt.domain.revision import (
+from skill_registry.domain.revision import (
     AssetKind,
     ReleaseRevision,
     ReleaseState,
 )
-from agent_opt.spec.bundle import build_skill_definition, parse_skill_bundle
-from agent_opt.storage.git import GitContentStore
-from agent_opt.storage.records import SkillRecord
-from agent_opt.storage.sqlite import SqliteMetadataRegistry
+from skill_registry.spec.bundle import build_skill_definition, parse_skill_bundle
+from skill_registry.storage.git import GitContentStore
+from skill_registry.storage.records import SkillRecord
+from skill_registry.storage.sqlite import SqliteMetadataRegistry
 
 _NOW = datetime(2026, 1, 1, tzinfo=UTC)
 _NAME = "medical-literature"

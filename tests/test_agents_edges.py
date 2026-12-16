@@ -8,14 +8,14 @@ from pathlib import Path
 
 import pytest
 
-from agent_opt.agents import (
+from skill_registry.agents import (
     AgentLinkError,
     AgentRootSpec,
     configured_agent_roots,
     plan_agent_roots,
     sync_agent_roots,
 )
-from agent_opt.cli import main
+from skill_registry.cli import main
 
 
 def _write_skill(root: Path, name: str) -> Path:
@@ -69,7 +69,7 @@ def test_configured_agent_roots_rejects_bad_overrides(
     message: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("AGENT_OPT_AGENT_ROOTS", raw)
+    monkeypatch.setenv("SKILL_REGISTRY_AGENT_ROOTS", raw)
     with pytest.raises(AgentLinkError, match=message):
         configured_agent_roots()
 
@@ -78,7 +78,7 @@ def test_configured_agent_roots_discovers_builtin_paths(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.delenv("AGENT_OPT_AGENT_ROOTS", raising=False)
+    monkeypatch.delenv("SKILL_REGISTRY_AGENT_ROOTS", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))
     (tmp_path / ".claude" / "skills").mkdir(parents=True)
     (tmp_path / ".config" / "opencode").mkdir(parents=True)
@@ -145,7 +145,7 @@ def test_plan_agent_roots_requires_registry_and_handles_target_kinds(
     def fail_readlink(_: Path) -> str:
         raise OSError("readlink failed")
 
-    monkeypatch.setattr("agent_opt.agents.os.readlink", fail_readlink)
+    monkeypatch.setattr("skill_registry.agents.os.readlink", fail_readlink)
     failed = plan_agent_roots(
         skills_root=root,
         database=database,

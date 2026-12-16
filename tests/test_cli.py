@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_opt.cli import main
+from skill_registry.cli import main
 
 _NAME = "medical-literature"
 

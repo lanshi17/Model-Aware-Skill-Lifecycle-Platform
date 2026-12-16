@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_opt.storage.traces import DirectoryTraceStore, TraceStoreError
+from skill_registry.storage.traces import DirectoryTraceStore, TraceStoreError
 
 
 def test_round_trip_uses_canonical_json(tmp_path: Path) -> None:

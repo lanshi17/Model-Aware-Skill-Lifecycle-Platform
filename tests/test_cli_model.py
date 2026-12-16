@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_opt.cli import main
+from skill_registry.cli import main
 
 
 def _write_profile(path: Path, model_id: str = "claude-next") -> Path:

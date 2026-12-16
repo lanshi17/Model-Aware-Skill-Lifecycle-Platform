@@ -5,13 +5,13 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from agent_opt.domain.operation import (
+from skill_registry.domain.operation import (
     MergePlan,
     OperationKind,
     Provenance,
     SplitPlan,
 )
-from agent_opt.domain.skill import (
+from skill_registry.domain.skill import (
     Applicability,
     ModelAdapter,
     SkillCore,

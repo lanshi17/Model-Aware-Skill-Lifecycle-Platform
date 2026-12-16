@@ -1,6 +1,6 @@
 # 自进化编排与 AgentOpt 适配
 
-本文档说明 `agent-opt evolution`、AgentOpt 组件适配器与执行运行时 profile 的使用方式。
+本文档说明 `skill-registry evolution`、AgentOpt 组件适配器与执行运行时 profile 的使用方式。
 平台只负责管理面、协议边界、实验记录、审批和发布；上游优化器、评估器与执行运行时由外部 wrapper 提供。
 
 ## 1. 三层边界
@@ -16,7 +16,7 @@
 
 ## 2. 实验账本
 
-实验记录默认保存在 `.agent-opt/experiments.db`（`--experiments-db` 可覆盖）。
+实验记录默认保存在 `.skill-registry/experiments.db`（`--experiments-db` 可覆盖）。
 每条记录包含 `experiment_id`、`component`、`status`、资产与候选版本、摘要、详情、时间与审批字段。
 
 状态流转：
@@ -69,37 +69,37 @@ pending ──reject───> rejected
 
 ```bash
 # 组件注册表
-agent-opt agentopt list --json
+skill-registry agentopt list --json
 
 # 执行运行时 profile
-agent-opt runtimes list --json
-agent-opt runtimes show agentscope --json
+skill-registry runtimes list --json
+skill-registry runtimes show agentscope --json
 
 # 优化实验
-agent-opt evolution optimize medical-literature \
+skill-registry evolution optimize medical-literature \
   --component skill-opt \
   --optimizer-command "python skillopt_wrapper.py" \
   --json
 
 # SkillLens 分析
-agent-opt evolution analyze medical-literature \
+skill-registry evolution analyze medical-literature \
   --lens-command "python skilllens_wrapper.py" --json
 
 # Resource2Skill 生成
-agent-opt evolution generate new-skill --version 0.1.0 \
+skill-registry evolution generate new-skill --version 0.1.0 \
   --resource notes.md \
   --generator-command "python resource2skill_wrapper.py" --json
 
 # EvalOpt 评估器优化
-agent-opt evolution optimize-evaluator \
+skill-registry evolution optimize-evaluator \
   --task-set medical-qa-v3 \
   --evaluator-spec evaluator-spec.json \
   --evalopt-command "python evalopt_wrapper.py" --json
 
 # 实验查询与独立审批
-agent-opt evolution list --json
-agent-opt evolution show <experiment-id> --json
-agent-opt evolution decide <experiment-id> --reviewer reviewer --reason "approved"
+skill-registry evolution list --json
+skill-registry evolution show <experiment-id> --json
+skill-registry evolution decide <experiment-id> --reviewer reviewer --reason "approved"
 ```
 
 `evolution decide` 与 `approve` 一样记录 reviewer 与理由；外部适配器失败时实验记录为 `failed`，

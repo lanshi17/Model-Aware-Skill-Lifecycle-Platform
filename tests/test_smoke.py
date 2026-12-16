@@ -1,4 +1,4 @@
-from agent_opt import __version__
+from skill_registry import __version__
 
 
 def test_package_version() -> None:

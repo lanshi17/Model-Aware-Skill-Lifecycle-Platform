@@ -9,8 +9,8 @@ from typing import Any
 
 import pytest
 
-from agent_opt.agents import configured_agent_roots
-from agent_opt.cli import main
+from skill_registry.agents import configured_agent_roots
+from skill_registry.cli import main
 
 _SKILL = "medical-literature"
 _WORKFLOW = "review-pipeline"
@@ -221,7 +221,7 @@ def test_agentopt_list_and_runtime_profiles(
 def test_configured_roots_include_agentscope(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv("AGENT_OPT_AGENT_ROOTS", raising=False)
+    monkeypatch.delenv("SKILL_REGISTRY_AGENT_ROOTS", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))
     (tmp_path / ".agentscope" / "skills").mkdir(parents=True)
     specs = configured_agent_roots()

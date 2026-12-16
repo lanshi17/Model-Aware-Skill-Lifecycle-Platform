@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from agent_opt.agentopt import (
+from skill_registry.agentopt import (
     AgentOptComponent,
     AgentOptError,
     EvaluatorOptimizationProposal,
@@ -21,35 +21,35 @@ from agent_opt.agentopt import (
     SkillGenerationRequest,
     UnsupportedAgentOptComponentError,
 )
-from agent_opt.domain.errors import LifecycleError
-from agent_opt.domain.revision import (
+from skill_registry.domain.errors import LifecycleError
+from skill_registry.domain.revision import (
     ApprovalDecision,
     AssetKind,
     ValidationOutcome,
 )
-from agent_opt.domain.types import SemVer
-from agent_opt.domain.workflow import WorkflowDefinition, WorkflowStep
-from agent_opt.evolution import (
+from skill_registry.domain.types import SemVer
+from skill_registry.domain.workflow import WorkflowDefinition, WorkflowStep
+from skill_registry.evolution import (
     EvolutionError,
     EvolutionExperiment,
     EvolutionOrchestrator,
     ExperimentStatus,
 )
-from agent_opt.execution.models import TaskCase, TaskSet
-from agent_opt.optimization import (
+from skill_registry.execution.models import TaskCase, TaskSet
+from skill_registry.optimization import (
     OptimizationError,
     OptimizationProposal,
     OptimizerRequest,
 )
-from agent_opt.service import SkillService
-from agent_opt.spec.workflow import workflow_files
-from agent_opt.storage.experiments import (
+from skill_registry.service import SkillService
+from skill_registry.spec.workflow import workflow_files
+from skill_registry.storage.experiments import (
     InMemoryExperimentStore,
     SqliteExperimentStore,
 )
-from agent_opt.storage.git import GitContentStore
-from agent_opt.storage.memory import InMemoryMetadataRegistry
-from agent_opt.workflow_service import WorkflowService
+from skill_registry.storage.git import GitContentStore
+from skill_registry.storage.memory import InMemoryMetadataRegistry
+from skill_registry.workflow_service import WorkflowService
 
 _SKILL = "medical-literature"
 _WORKFLOW = "review-pipeline"

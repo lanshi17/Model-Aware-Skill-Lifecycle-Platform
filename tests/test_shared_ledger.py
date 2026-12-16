@@ -10,8 +10,8 @@ from typing import Any
 
 import pytest
 
-from agent_opt.cli import main
-from agent_opt.events import (
+from skill_registry.cli import main
+from skill_registry.events import (
     EventKind,
     EventLedger,
     EventLedgerError,
@@ -24,7 +24,7 @@ from agent_opt.events import (
     shared_ledger_paths,
     shared_ledger_shard,
 )
-from agent_opt.usage import build_usage_report, migrate_legacy_usage
+from skill_registry.usage import build_usage_report, migrate_legacy_usage
 
 
 def _last_json(capsys: pytest.CaptureFixture[str]) -> Any:
@@ -47,14 +47,14 @@ def _write_skill(root: Path, name: str) -> None:
 def test_resolve_shared_ledger_precedence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv("AGENT_OPT_SHARED_LEDGER", raising=False)
+    monkeypatch.delenv("SKILL_REGISTRY_SHARED_LEDGER", raising=False)
     assert resolve_shared_ledger() is None
     env_path = tmp_path / "shared-env"
-    monkeypatch.setenv("AGENT_OPT_SHARED_LEDGER", str(env_path))
+    monkeypatch.setenv("SKILL_REGISTRY_SHARED_LEDGER", str(env_path))
     assert resolve_shared_ledger() == env_path
     explicit = tmp_path / "explicit"
     assert resolve_shared_ledger(explicit) == explicit
-    monkeypatch.setenv("AGENT_OPT_SHARED_LEDGER", "off")
+    monkeypatch.setenv("SKILL_REGISTRY_SHARED_LEDGER", "off")
     assert resolve_shared_ledger() is None
     assert resolve_shared_ledger(explicit) == explicit
 
@@ -142,7 +142,7 @@ def test_shared_ledger_non_directory_and_append_without_config(
 def test_share_events_backfills_shard_without_duplicates(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("AGENT_OPT_DEVICE", "laptop")
+    monkeypatch.setenv("SKILL_REGISTRY_DEVICE", "laptop")
     local = tmp_path / "events.jsonl"
     shared = tmp_path / "shared"
     ledger = EventLedger(local)
@@ -201,10 +201,10 @@ def test_share_events_requires_ledger_and_shared_directory(
         device="dev-a",
         data={},
     )
-    monkeypatch.delenv("AGENT_OPT_SHARED_LEDGER", raising=False)
+    monkeypatch.delenv("SKILL_REGISTRY_SHARED_LEDGER", raising=False)
     with pytest.raises(EventLedgerError, match="not configured"):
         share_events_with_shared_ledger(local)
-    monkeypatch.setenv("AGENT_OPT_EVENTS", "off")
+    monkeypatch.setenv("SKILL_REGISTRY_EVENTS", "off")
     with pytest.raises(EventLedgerError, match="disabled"):
         share_events_with_shared_ledger(None, tmp_path / "shared")
 
@@ -282,7 +282,7 @@ def test_events_cli_share_and_read_shared_ledger(
     assert summary["summary"]["total"] == 3
     assert summary["summary"]["devices"] == ["dev-a", "dev-b"]
 
-    monkeypatch.setenv("AGENT_OPT_SHARED_LEDGER", str(shared))
+    monkeypatch.setenv("SKILL_REGISTRY_SHARED_LEDGER", str(shared))
     assert (
         main(
             [
@@ -327,9 +327,9 @@ def test_shared_ledger_auto_detected_from_skills_root_library_dir(
 ) -> None:
     root = tmp_path / "skills"
     _write_skill(root, "alpha")
-    shared = root / ".agent-opt-shared"
+    shared = root / ".skill-registry-shared"
     shared.mkdir(parents=True)
-    local = Path(os.environ["AGENT_OPT_EVENTS"])
+    local = Path(os.environ["SKILL_REGISTRY_EVENTS"])
     base = datetime(2026, 1, 1, tzinfo=UTC)
     EventLedger(local).append_event(
         EventKind.SKILL_READ,
@@ -433,7 +433,7 @@ def test_usage_report_merges_shared_ledger_and_honors_local_only(
     assert local_report.devices == ("dev-a",)
     assert local_report.sources == (str(local),)
 
-    monkeypatch.setenv("AGENT_OPT_SHARED_LEDGER", str(shared))
+    monkeypatch.setenv("SKILL_REGISTRY_SHARED_LEDGER", str(shared))
     env_report = build_usage_report(skills_root=root, event_log=local)
     assert env_report.total_calls == 3
 
@@ -503,8 +503,8 @@ def test_sync_and_search_mirror_events_to_shared_ledger(
     root = tmp_path / "skills"
     _write_skill(root, "alpha")
     shared = tmp_path / "shared"
-    monkeypatch.setenv("AGENT_OPT_SHARED_LEDGER", str(shared))
-    local = Path(os.environ["AGENT_OPT_EVENTS"])
+    monkeypatch.setenv("SKILL_REGISTRY_SHARED_LEDGER", str(shared))
+    local = Path(os.environ["SKILL_REGISTRY_EVENTS"])
     shard = shared / f"{device_id()}.jsonl"
 
     assert (
@@ -545,7 +545,7 @@ def test_sync_and_search_mirror_events_to_shared_ledger(
 
     blocker = tmp_path / "blocker"
     blocker.write_text("not a directory", encoding="utf-8")
-    monkeypatch.setenv("AGENT_OPT_SHARED_LEDGER", str(blocker))
+    monkeypatch.setenv("SKILL_REGISTRY_SHARED_LEDGER", str(blocker))
     _write_skill(root, "beta")
     assert (
         main(
@@ -566,8 +566,8 @@ def test_sync_and_search_mirror_events_to_shared_ledger(
 
 def test_hook_template_supports_shared_ledger() -> None:
     content = hook_source().read_text(encoding="utf-8")
-    assert "AGENT_OPT_SHARED_LEDGER" in content
-    assert ".agent-opt-shared" in content
+    assert "SKILL_REGISTRY_SHARED_LEDGER" in content
+    assert ".skill-registry-shared" in content
     assert "existsSync" in content
     assert "ledgerPaths" in content
-    assert "AGENT_OPT_EVENTS" in content
+    assert "SKILL_REGISTRY_EVENTS" in content

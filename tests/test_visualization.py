@@ -11,8 +11,8 @@ from typing import Any
 
 import pytest
 
-from agent_opt.cli import main
-from agent_opt.events import EventKind, EventLedger, hook_source
+from skill_registry.cli import main
+from skill_registry.events import EventKind, EventLedger, hook_source
 
 
 def _write_skill(root: Path, name: str) -> Path:
@@ -68,7 +68,7 @@ def test_visualize_writes_composite_dashboard(
     alpha = _write_skill(root, "alpha")
     repo = tmp_path / "repo"
     database = tmp_path / "registry.db"
-    event_log = Path(os.environ["AGENT_OPT_EVENTS"])
+    event_log = Path(os.environ["SKILL_REGISTRY_EVENTS"])
     _import_skill(alpha, repo=repo, database=database)
     capsys.readouterr()
     base = datetime(2026, 1, 10, tzinfo=UTC)
@@ -91,10 +91,10 @@ def test_visualize_writes_composite_dashboard(
     claude.mkdir()
     (claude / "alpha").symlink_to(root / "alpha", target_is_directory=True)
     monkeypatch.setenv(
-        "AGENT_OPT_AGENT_ROOTS",
+        "SKILL_REGISTRY_AGENT_ROOTS",
         json.dumps({"claude": str(claude)}),
     )
-    hook_target = Path(os.environ["AGENT_OPT_HOOK_DST"])
+    hook_target = Path(os.environ["SKILL_REGISTRY_HOOK_DST"])
     hook_target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(hook_source(), hook_target)
     output = tmp_path / "nested" / "dashboard.html"
@@ -152,17 +152,17 @@ def test_visualize_writes_standalone_svg(
     alpha = _write_skill(root, "alpha")
     repo = tmp_path / "repo"
     database = tmp_path / "registry.db"
-    event_log = Path(os.environ["AGENT_OPT_EVENTS"])
+    event_log = Path(os.environ["SKILL_REGISTRY_EVENTS"])
     _import_skill(alpha, repo=repo, database=database)
     capsys.readouterr()
     claude = tmp_path / "claude-skills"
     claude.mkdir()
     (claude / "alpha").symlink_to(root / "alpha", target_is_directory=True)
     monkeypatch.setenv(
-        "AGENT_OPT_AGENT_ROOTS",
+        "SKILL_REGISTRY_AGENT_ROOTS",
         json.dumps({"claude": str(claude)}),
     )
-    hook_target = Path(os.environ["AGENT_OPT_HOOK_DST"])
+    hook_target = Path(os.environ["SKILL_REGISTRY_HOOK_DST"])
     hook_target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(hook_source(), hook_target)
     output = tmp_path / "dashboard.svg"
@@ -210,17 +210,17 @@ def test_visualize_text_summary(
     alpha = _write_skill(root, "alpha")
     repo = tmp_path / "repo"
     database = tmp_path / "registry.db"
-    event_log = Path(os.environ["AGENT_OPT_EVENTS"])
+    event_log = Path(os.environ["SKILL_REGISTRY_EVENTS"])
     _import_skill(alpha, repo=repo, database=database)
     capsys.readouterr()
     claude = tmp_path / "claude-skills"
     claude.mkdir()
     (claude / "alpha").symlink_to(root / "alpha", target_is_directory=True)
     monkeypatch.setenv(
-        "AGENT_OPT_AGENT_ROOTS",
+        "SKILL_REGISTRY_AGENT_ROOTS",
         json.dumps({"claude": str(claude)}),
     )
-    hook_target = Path(os.environ["AGENT_OPT_HOOK_DST"])
+    hook_target = Path(os.environ["SKILL_REGISTRY_HOOK_DST"])
     hook_target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(hook_source(), hook_target)
     output = tmp_path / "dashboard.html"

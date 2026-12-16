@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from agent_opt.cli import main
-from agent_opt.events import EventKind, EventLedger
+from skill_registry.cli import main
+from skill_registry.events import EventKind, EventLedger
 
 _NAME = "medical-literature"
 _WORKFLOW = "review-pipeline"
@@ -168,7 +168,7 @@ def test_optimize_skill_stages_pending_candidate_then_approval_promotes(
     model = _write_model(tmp_path / "model.json")
     task_set = _write_task_set(tmp_path / "medical-qa-v3")
     feedback = _write_feedback(tmp_path / "feedback.json")
-    ledger = EventLedger(Path(os.environ["AGENT_OPT_EVENTS"]))
+    ledger = EventLedger(Path(os.environ["SKILL_REGISTRY_EVENTS"]))
     base = datetime(2026, 1, 1, tzinfo=UTC)
     ledger.append_event(
         EventKind.SKILL_READ,

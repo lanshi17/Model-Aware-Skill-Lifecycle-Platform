@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from agent_opt.agentopt import (
+from skill_registry.agentopt import (
     AgentOptComponent,
     AgentOptError,
     AgentOptService,
@@ -32,18 +32,18 @@ from agent_opt.agentopt import (
     get_component_spec,
     require_connectable,
 )
-from agent_opt.domain.model import ModelProfile
-from agent_opt.domain.revision import (
+from skill_registry.domain.model import ModelProfile
+from skill_registry.domain.revision import (
     ApprovalDecision,
     AssetKind,
     RevisionOrigin,
     ValidationOutcome,
 )
-from agent_opt.execution.models import TaskCase, TaskSet
-from agent_opt.service import SkillService
-from agent_opt.storage.git import GitContentStore
-from agent_opt.storage.memory import InMemoryMetadataRegistry
-from agent_opt.workflow_service import WorkflowService
+from skill_registry.execution.models import TaskCase, TaskSet
+from skill_registry.service import SkillService
+from skill_registry.storage.git import GitContentStore
+from skill_registry.storage.memory import InMemoryMetadataRegistry
+from skill_registry.workflow_service import WorkflowService
 
 _SKILL = "medical-literature"
 _NOW = datetime(2026, 1, 1, tzinfo=UTC)

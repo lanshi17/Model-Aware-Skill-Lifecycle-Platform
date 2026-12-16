@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from agent_opt.cli import main
-from agent_opt.domain.revision import AssetKind
-from agent_opt.review import ChangeKind, diff_versions, render_diff
-from agent_opt.storage.git import GitContentStore
+from skill_registry.cli import main
+from skill_registry.domain.revision import AssetKind
+from skill_registry.review import ChangeKind, diff_versions, render_diff
+from skill_registry.storage.git import GitContentStore
 
 _NAME = "medical-literature"
 

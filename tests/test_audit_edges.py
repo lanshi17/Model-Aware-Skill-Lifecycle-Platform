@@ -9,12 +9,12 @@ from pathlib import Path
 
 import pytest
 
-from agent_opt.agents import AgentRootReport, AgentSyncReport
-from agent_opt.audit import AuditReport, build_audit_report
-from agent_opt.cli import main
-from agent_opt.discovery import DiscoveryReport
-from agent_opt.domain.errors import LifecycleError
-from agent_opt.events import hook_source
+from skill_registry.agents import AgentRootReport, AgentSyncReport
+from skill_registry.audit import AuditReport, build_audit_report
+from skill_registry.cli import main
+from skill_registry.discovery import DiscoveryReport
+from skill_registry.domain.errors import LifecycleError
+from skill_registry.events import hook_source
 
 
 def _write_skill(root: Path, name: str) -> Path:
@@ -73,7 +73,7 @@ def test_audit_reports_missing_root_registry_store_hook_and_event_log(
     repo = tmp_path / "missing-repo"
     event_log = tmp_path / "missing-events.jsonl"
     monkeypatch.setenv(
-        "AGENT_OPT_AGENT_ROOTS",
+        "SKILL_REGISTRY_AGENT_ROOTS",
         json.dumps({"claude": str(tmp_path / "claude")}),
     )
     report = build_audit_report(
@@ -103,7 +103,7 @@ def test_audit_reports_invalid_skill_and_truncates_unreadable_root_error(
     database = tmp_path / "missing.db"
     repo = tmp_path / "missing-repo"
     monkeypatch.setenv(
-        "AGENT_OPT_AGENT_ROOTS",
+        "SKILL_REGISTRY_AGENT_ROOTS",
         json.dumps({"claude": str(tmp_path / "claude")}),
     )
     _write_invalid_skill(root, "broken")
@@ -120,7 +120,7 @@ def test_audit_reports_invalid_skill_and_truncates_unreadable_root_error(
     def explode(_: Path) -> tuple[object, ...]:
         raise LifecycleError("x" * 300)
 
-    monkeypatch.setattr("agent_opt.audit.scan_installed", explode)
+    monkeypatch.setattr("skill_registry.audit.scan_installed", explode)
     unreadable = build_audit_report(
         skills_root=root,
         database=database,
@@ -134,12 +134,12 @@ def test_audit_reports_invalid_skill_and_truncates_unreadable_root_error(
     assert len(finding.message) <= 240
 
     def discovery_fails(**_: object) -> object:
-        from agent_opt.discovery import DiscoveryError
+        from skill_registry.discovery import DiscoveryError
 
         raise DiscoveryError("discovery failed")
 
-    monkeypatch.setattr("agent_opt.audit.scan_installed", lambda _: ())
-    monkeypatch.setattr("agent_opt.audit.discover_skills", discovery_fails)
+    monkeypatch.setattr("skill_registry.audit.scan_installed", lambda _: ())
+    monkeypatch.setattr("skill_registry.audit.discover_skills", discovery_fails)
     failed_discovery = build_audit_report(
         skills_root=root,
         database=database,
@@ -184,7 +184,7 @@ def test_audit_classifies_pending_retired_unregistered_and_missing_source(
     )
     shutil.rmtree(ghost)
     monkeypatch.setenv(
-        "AGENT_OPT_AGENT_ROOTS",
+        "SKILL_REGISTRY_AGENT_ROOTS",
         json.dumps({"claude": str(tmp_path / "claude")}),
     )
     report = build_audit_report(
@@ -213,12 +213,12 @@ def test_audit_reports_hook_stale_unreadable_and_ledger_disabled_or_unreadable(
     database = tmp_path / "missing.db"
     repo = tmp_path / "missing-repo"
     monkeypatch.setenv(
-        "AGENT_OPT_AGENT_ROOTS",
+        "SKILL_REGISTRY_AGENT_ROOTS",
         json.dumps({"claude": str(tmp_path / "claude")}),
     )
     hook = tmp_path / "hook.js"
     hook.write_text("stale hook\n", encoding="utf-8")
-    monkeypatch.setenv("AGENT_OPT_HOOK_DST", str(hook))
+    monkeypatch.setenv("SKILL_REGISTRY_HOOK_DST", str(hook))
     ledger_dir = tmp_path / "ledger-dir"
     ledger_dir.mkdir()
     report = build_audit_report(
@@ -231,7 +231,7 @@ def test_audit_reports_hook_stale_unreadable_and_ledger_disabled_or_unreadable(
 
     hook.unlink()
     hook.mkdir()
-    monkeypatch.setenv("AGENT_OPT_EVENTS", "off")
+    monkeypatch.setenv("SKILL_REGISTRY_EVENTS", "off")
     disabled = build_audit_report(
         skills_root=root,
         database=database,
@@ -260,17 +260,17 @@ def test_audit_reports_external_unmanaged_details_and_agent_errors(
     _write_invalid_skill(claude, "bad")
     (claude / "alpha").mkdir()
     monkeypatch.setenv(
-        "AGENT_OPT_AGENT_ROOTS",
+        "SKILL_REGISTRY_AGENT_ROOTS",
         json.dumps({"claude": str(claude)}),
     )
-    hook = Path(os.environ["AGENT_OPT_HOOK_DST"])
+    hook = Path(os.environ["SKILL_REGISTRY_HOOK_DST"])
     hook.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(hook_source(), hook)
     report = build_audit_report(
         skills_root=root,
         database=database,
         repo=repo,
-        event_log=Path(os.environ["AGENT_OPT_EVENTS"]),
+        event_log=Path(os.environ["SKILL_REGISTRY_EVENTS"]),
     )
     unmanaged = [
         finding for finding in report.findings if finding.code == "unmanaged_skill"
@@ -308,9 +308,9 @@ def test_audit_reports_external_unmanaged_details_and_agent_errors(
             ),
         )
 
-    monkeypatch.setattr("agent_opt.audit.plan_agent_roots", fake_plan)
+    monkeypatch.setattr("skill_registry.audit.plan_agent_roots", fake_plan)
     monkeypatch.setattr(
-        "agent_opt.audit.discover_skills",
+        "skill_registry.audit.discover_skills",
         lambda **_: DiscoveryReport(
             skills_root=str(root),
             database=None,
@@ -324,6 +324,6 @@ def test_audit_reports_external_unmanaged_details_and_agent_errors(
         skills_root=root,
         database=database,
         repo=repo,
-        event_log=Path(os.environ["AGENT_OPT_EVENTS"]),
+        event_log=Path(os.environ["SKILL_REGISTRY_EVENTS"]),
     )
     assert "agent_sync_errors" in _codes(errors_report)

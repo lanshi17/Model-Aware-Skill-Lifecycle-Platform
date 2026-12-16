@@ -8,16 +8,16 @@ from pathlib import Path
 
 import pytest
 
-import agent_opt.analytics.store as store_module
-from agent_opt.analytics.errors import AnalyticsError
-from agent_opt.analytics.store import (
+import skill_registry.analytics.store as store_module
+from skill_registry.analytics.errors import AnalyticsError
+from skill_registry.analytics.store import (
     SCHEMA_VERSION,
     AnalysisStore,
     plan_migration,
 )
-from agent_opt.cli import main
-from agent_opt.domain.model import ModelProfile
-from agent_opt.storage.sqlite import SqliteMetadataRegistry
+from skill_registry.cli import main
+from skill_registry.domain.model import ModelProfile
+from skill_registry.storage.sqlite import SqliteMetadataRegistry
 
 
 def _create_minimal_v1(path: Path, *, with_version_table: bool) -> None:

@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from agent_opt.spec.bundle import parse_skill_bundle
-from agent_opt.spec.filesystem import load_skill_directory
+from skill_registry.spec.bundle import parse_skill_bundle
+from skill_registry.spec.filesystem import load_skill_directory
 
 
 def test_loads_directory_with_skill_prefix(tmp_path: Path) -> None:

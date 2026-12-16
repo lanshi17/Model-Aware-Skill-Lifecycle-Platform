@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from agent_opt.demo.synthetic import main
+from skill_registry.demo.synthetic import main
 
 if __name__ == "__main__":
     raise SystemExit(main())

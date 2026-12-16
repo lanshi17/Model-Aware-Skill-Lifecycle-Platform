@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from agent_opt.cli import main
-from agent_opt.domain.operation import MergePlan, OperationKind, SplitPlan
+from skill_registry.cli import main
+from skill_registry.domain.operation import MergePlan, OperationKind, SplitPlan
 
 _DESCRIPTION = "Search and grade medical literature."
 

@@ -1,0 +1,251 @@
+"""Reconcile the managed skill library Git repository during bootstrap."""
+
+from __future__ import annotations
+
+import stat
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+from skill_registry.domain.errors import LifecycleError
+from skill_registry.events import default_skills_root
+from skill_registry.library_bootstrap import (
+    default_library_bootstrap_destination,
+    install_library_bootstrap,
+)
+
+
+class LibraryRepoError(LifecycleError):
+    """The skill library repository could not be inspected or updated."""
+
+
+_POST_MERGE_MARKER = "# skill-registry managed post-merge hook"
+_POST_MERGE_HOOK = (
+    "#!/bin/sh\n"
+    f"{_POST_MERGE_MARKER}\n"
+    'root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"\n'
+    'if [ -x "$root/bootstrap.sh" ]; then\n'
+    '  "$root/bootstrap.sh" --no-repo-sync --no-approve '
+    ">/dev/null 2>&1 || true\n"
+    "fi\n"
+)
+
+
+@dataclass(frozen=True)
+class LibraryRepoReport:
+    """Outcome of pulling, committing, and pushing the library repository."""
+
+    path: str
+    is_git: bool
+    branch: str | None = None
+    upstream: str | None = None
+    changed: bool = False
+    committed: bool = False
+    commit: str | None = None
+    pushed: bool = False
+    notes: tuple[str, ...] = ()
+
+
+def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(
+            ["git", "-C", str(repo), *args],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError as exc:
+        raise LibraryRepoError(f"git is unavailable: {exc}") from exc
+
+
+def _git_repo_root(root: Path) -> Path | None:
+    result = _git(root, "rev-parse", "--show-toplevel")
+    if result.returncode != 0:
+        return None
+    top = Path(result.stdout.strip())
+    try:
+        resolved = top.resolve()
+    except OSError:
+        return None
+    return resolved if resolved == root.resolve() else None
+
+
+def _branch_and_upstream(repo: Path) -> tuple[str | None, str | None]:
+    branch_result = _git(repo, "rev-parse", "--abbrev-ref", "HEAD")
+    branch = branch_result.stdout.strip()
+    if branch_result.returncode != 0 or not branch or branch == "HEAD":
+        return None, None
+    upstream_result = _git(
+        repo,
+        "rev-parse",
+        "--abbrev-ref",
+        "--symbolic-full-name",
+        "@{upstream}",
+    )
+    upstream = upstream_result.stdout.strip()
+    if upstream_result.returncode != 0 or not upstream:
+        return branch, None
+    return branch, upstream
+
+
+def _is_dirty(repo: Path) -> bool:
+    result = _git(repo, "status", "--porcelain")
+    return result.returncode == 0 and bool(result.stdout.strip())
+
+
+def _post_merge_hook_path(repo: Path) -> Path | None:
+    result = _git(repo, "rev-parse", "--git-path", "hooks/post-merge")
+    raw = result.stdout.strip()
+    if result.returncode != 0 or not raw:
+        return None
+    path = Path(raw)
+    return path if path.is_absolute() else repo / path
+
+
+def _install_post_merge_hook(repo: Path) -> None:
+    target = _post_merge_hook_path(repo)
+    if target is None:
+        return
+    try:
+        if target.exists():
+            existing = target.read_text(encoding="utf-8", errors="replace")
+            if _POST_MERGE_MARKER not in existing:
+                return
+            if (
+                existing == _POST_MERGE_HOOK
+                and target.stat().st_mode & stat.S_IXUSR
+            ):
+                return
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(_POST_MERGE_HOOK, encoding="utf-8")
+        target.chmod(0o755)
+    except OSError:
+        return
+
+
+def _pull(repo: Path) -> list[str]:
+    result = _git(repo, "pull", "--ff-only")
+    if result.returncode == 0:
+        return []
+    detail = result.stderr.strip() or result.stdout.strip() or "git pull failed"
+    return [f"skipped pull: {detail}"]
+
+
+def _commit_launcher(
+    repo: Path, relative_path: str
+) -> tuple[bool, str | None, list[str]]:
+    status = _git(repo, "status", "--porcelain", "--", relative_path)
+    if status.returncode != 0:
+        detail = status.stderr.strip() or status.stdout.strip() or "git status failed"
+        return False, None, [f"could not inspect launcher: {detail}"]
+    if not status.stdout.strip():
+        return False, None, []
+    email = _git(repo, "config", "user.email")
+    name = _git(repo, "config", "user.name")
+    if email.returncode != 0 or name.returncode != 0:
+        return (
+            True,
+            None,
+            ["launcher changed; commit skipped: git user identity is not configured"],
+        )
+    added = _git(repo, "add", "--", relative_path)
+    if added.returncode != 0:
+        detail = added.stderr.strip() or added.stdout.strip() or "git add failed"
+        return True, None, [f"could not stage launcher: {detail}"]
+    committed = _git(
+        repo,
+        "commit",
+        "--only",
+        "-m",
+        "chore(bootstrap): refresh launcher from platform template",
+        "--",
+        relative_path,
+    )
+    if committed.returncode != 0:
+        detail = (
+            committed.stderr.strip()
+            or committed.stdout.strip()
+            or "git commit failed"
+        )
+        return True, None, [f"could not commit launcher: {detail}"]
+    sha = _git(repo, "rev-parse", "HEAD")
+    return True, sha.stdout.strip() or None, []
+
+
+def install_library_bootstrap_in_repo(
+    skills_root: Path | str | None = None,
+    destination: Path | str | None = None,
+    *,
+    pull: bool = True,
+    push: bool = True,
+) -> tuple[Path, LibraryRepoReport]:
+    """Install the launcher and reconcile the library repository when present."""
+    root = (
+        default_skills_root()
+        if skills_root is None
+        else Path(skills_root).expanduser()
+    )
+    target = (
+        Path(destination).expanduser()
+        if destination is not None
+        else default_library_bootstrap_destination(root)
+    )
+    repo = _git_repo_root(root) if root.is_dir() else None
+    if repo is None:
+        installed = install_library_bootstrap(
+            skills_root=root,
+            destination=target,
+        )
+        return installed, LibraryRepoReport(
+            path=str(root),
+            is_git=False,
+            notes=("not a git repository; launcher installed only",),
+        )
+    branch, upstream = _branch_and_upstream(repo)
+    _install_post_merge_hook(repo)
+    notes: list[str] = []
+    if pull and branch is not None and upstream is not None:
+        if _is_dirty(repo):
+            notes.append("skipped pull: library repository has uncommitted changes")
+        else:
+            notes.extend(_pull(repo))
+    installed = install_library_bootstrap(skills_root=root, destination=target)
+    changed = False
+    committed = False
+    commit: str | None = None
+    try:
+        relative = installed.resolve().relative_to(repo)
+    except ValueError:
+        notes.append("launcher is outside the library repository; skipped commit")
+    else:
+        changed, commit, launcher_notes = _commit_launcher(
+            repo, relative.as_posix()
+        )
+        notes.extend(launcher_notes)
+        committed = commit is not None
+    pushed = False
+    if committed and push:
+        if branch is None or upstream is None:
+            notes.append("launcher committed; push skipped: no upstream branch")
+        else:
+            result = _git(repo, "push")
+            if result.returncode == 0:
+                pushed = True
+            else:
+                detail = (
+                    result.stderr.strip()
+                    or result.stdout.strip()
+                    or "git push failed"
+                )
+                notes.append(f"could not push launcher commit: {detail}")
+    return installed, LibraryRepoReport(
+        path=str(root),
+        is_git=True,
+        branch=branch,
+        upstream=upstream,
+        changed=changed,
+        committed=committed,
+        commit=commit,
+        pushed=pushed,
+        notes=tuple(notes),
+    )

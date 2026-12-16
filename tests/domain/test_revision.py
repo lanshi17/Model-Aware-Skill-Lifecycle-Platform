@@ -7,12 +7,12 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import ValidationError
 
-from agent_opt.domain.errors import (
+from skill_registry.domain.errors import (
     DecisionMismatchError,
     RollbackError,
     StaleCandidateError,
 )
-from agent_opt.domain.revision import (
+from skill_registry.domain.revision import (
     ApprovalDecision,
     AssetKind,
     CandidateRevision,
@@ -22,7 +22,7 @@ from agent_opt.domain.revision import (
     promote,
     rollback,
 )
-from agent_opt.domain.types import ContentRef
+from skill_registry.domain.types import ContentRef
 
 _NOW = datetime(2026, 1, 1, tzinfo=UTC)
 

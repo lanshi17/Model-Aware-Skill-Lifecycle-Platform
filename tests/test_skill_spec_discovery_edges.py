@@ -7,9 +7,9 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from agent_opt.agents import AgentRootSpec
-from agent_opt.discovery import DiscoveryError, discover_skills
-from agent_opt.spec.skill_md import SkillFrontmatter
+from skill_registry.agents import AgentRootSpec
+from skill_registry.discovery import DiscoveryError, discover_skills
+from skill_registry.spec.skill_md import SkillFrontmatter
 
 
 def test_skill_frontmatter_metadata_and_allowed_tools_edges() -> None:
@@ -114,7 +114,7 @@ def test_discover_skips_noise_and_handles_missing_database(
     def fail_readlink(_: Path) -> str:
         raise OSError("readlink failed")
 
-    monkeypatch.setattr("agent_opt.agents.os.readlink", fail_readlink)
+    monkeypatch.setattr("skill_registry.agents.os.readlink", fail_readlink)
     failed = discover_skills(
         skills_root=root,
         database=None,

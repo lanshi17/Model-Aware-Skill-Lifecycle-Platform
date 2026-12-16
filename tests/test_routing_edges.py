@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from agent_opt.routing import (
+from skill_registry.routing import (
     VisibilityMode,
     load_documents,
     search_skills,
     stem,
     tokenize,
 )
-from agent_opt.usage import SkillUsageStats
+from skill_registry.usage import SkillUsageStats
 
 
 def _write_doc(root: Path, name: str, text: str) -> Path:

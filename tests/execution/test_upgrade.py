@@ -6,25 +6,25 @@ from pathlib import Path
 
 import pytest
 
-from agent_opt.domain.errors import AdapterNotAvailableError
-from agent_opt.domain.evaluation import RunConfig
-from agent_opt.domain.model import ModelProfile
-from agent_opt.domain.skill import ModelAdapter, SkillCore, SkillDefinition
-from agent_opt.domain.types import SemVer
-from agent_opt.domain.workflow import WorkflowDefinition, WorkflowStep
-from agent_opt.execution.harness import Harness
-from agent_opt.execution.models import (
+from skill_registry.domain.errors import AdapterNotAvailableError
+from skill_registry.domain.evaluation import RunConfig
+from skill_registry.domain.model import ModelProfile
+from skill_registry.domain.skill import ModelAdapter, SkillCore, SkillDefinition
+from skill_registry.domain.types import SemVer
+from skill_registry.domain.workflow import WorkflowDefinition, WorkflowStep
+from skill_registry.execution.harness import Harness
+from skill_registry.execution.models import (
     HarnessOutcome,
     HarnessRequest,
     TaskCase,
     TaskSet,
 )
-from agent_opt.execution.upgrade import (
+from skill_registry.execution.upgrade import (
     ExecutionError,
     UpgradePlan,
     UpgradeRunner,
 )
-from agent_opt.storage.traces import DirectoryTraceStore
+from skill_registry.storage.traces import DirectoryTraceStore
 
 
 class FakeHarness:

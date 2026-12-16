@@ -10,9 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from agent_opt.cli import main
-from agent_opt.library_bootstrap import library_bootstrap_source
-from agent_opt.library_repo import (
+from skill_registry.cli import main
+from skill_registry.library_bootstrap import library_bootstrap_source
+from skill_registry.library_repo import (
     LibraryRepoError,
     install_library_bootstrap_in_repo,
 )
@@ -120,14 +120,14 @@ def test_install_bootstrap_installs_and_refreshes_post_merge_hook(
     assert hook.is_file()
     assert hook.stat().st_mode & stat.S_IXUSR
     text = hook.read_text(encoding="utf-8")
-    assert "# agent-opt managed post-merge hook" in text
+    assert "# skill-registry managed post-merge hook" in text
     assert "--no-repo-sync --no-approve" in text
 
     inode = hook.stat().st_ino
     install_library_bootstrap_in_repo(skills_root=repo)
     assert hook.stat().st_ino == inode
 
-    hook.write_text("stale managed hook\n# agent-opt managed post-merge hook\n")
+    hook.write_text("stale managed hook\n# skill-registry managed post-merge hook\n")
     install_library_bootstrap_in_repo(skills_root=repo)
     assert hook.read_text(encoding="utf-8") == text
 
@@ -262,7 +262,7 @@ def test_library_repo_git_unavailable(
     def explode(*args: object, **kwargs: object) -> object:
         raise OSError("git missing")
 
-    monkeypatch.setattr("agent_opt.library_repo.subprocess.run", explode)
+    monkeypatch.setattr("skill_registry.library_repo.subprocess.run", explode)
     with pytest.raises(LibraryRepoError, match="git is unavailable"):
         install_library_bootstrap_in_repo(skills_root=repo)
 

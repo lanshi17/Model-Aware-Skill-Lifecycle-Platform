@@ -9,7 +9,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from agent_opt.demo.scale import run_scale_demo
+from skill_registry.demo.scale import run_scale_demo
 
 
 def main(argv: Sequence[str] | None = None) -> int:

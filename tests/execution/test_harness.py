@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from agent_opt.execution.harness import HarnessError, SubprocessHarness
-from agent_opt.execution.models import HarnessOutcome, HarnessRequest
+from skill_registry.execution.harness import HarnessError, SubprocessHarness
+from skill_registry.execution.models import HarnessOutcome, HarnessRequest
 
 _REQUEST = HarnessRequest(
     task_set_id="medical-qa-v3",

@@ -10,10 +10,10 @@ from typing import Any
 
 import pytest
 
-from agent_opt.cli import main
-from agent_opt.events import EventKind, EventLedger
-from agent_opt.routing import VisibilityMode, search_skills
-from agent_opt.usage import SkillUsageStats
+from skill_registry.cli import main
+from skill_registry.events import EventKind, EventLedger
+from skill_registry.routing import VisibilityMode, search_skills
+from skill_registry.usage import SkillUsageStats
 
 
 def _write_skill(
@@ -113,7 +113,7 @@ def test_search_cli_json_and_event_recording(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = _root(tmp_path)
-    ledger_path = Path(os.environ["AGENT_OPT_EVENTS"])
+    ledger_path = Path(os.environ["SKILL_REGISTRY_EVENTS"])
 
     assert (
         main(
@@ -258,7 +258,7 @@ def test_search_cli_usage_aware_reads_event_ledger(
     root = tmp_path / "skills"
     _write_skill(root, "alpha-helper", "Helper skill for testing.")
     _write_skill(root, "beta-helper", "Helper skill for testing.")
-    ledger = EventLedger(Path(os.environ["AGENT_OPT_EVENTS"]))
+    ledger = EventLedger(Path(os.environ["SKILL_REGISTRY_EVENTS"]))
     base = datetime(2026, 1, 1, tzinfo=UTC)
     for index in range(3):
         ledger.append_event(

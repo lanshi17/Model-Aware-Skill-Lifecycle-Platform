@@ -1,0 +1,107 @@
+"""Core domain models and rules for SkillRegistry."""
+
+from skill_registry.domain.errors import (
+    AdapterNotAvailableError,
+    ComparisonError,
+    DecisionMismatchError,
+    LifecycleError,
+    PromotionError,
+    RollbackError,
+    StaleCandidateError,
+)
+from skill_registry.domain.evaluation import (
+    NEW_MODEL_CONFIGS,
+    EvaluationRun,
+    MetricDelta,
+    RunConfig,
+    RunMetrics,
+    UpgradeComparison,
+)
+from skill_registry.domain.model import Capability, ModelProfile
+from skill_registry.domain.operation import (
+    MergePlan,
+    OperationKind,
+    Provenance,
+    SplitPlan,
+)
+from skill_registry.domain.resolver import AdapterPolicy, ResolvedSkill, resolve_skill
+from skill_registry.domain.revision import (
+    ApprovalDecision,
+    AssetKind,
+    CandidateRevision,
+    PromotionResult,
+    PromotionStatus,
+    ReleaseRevision,
+    ReleaseState,
+    RevisionOrigin,
+    RollbackEvent,
+    ValidationOutcome,
+    promote,
+    rollback,
+)
+from skill_registry.domain.skill import (
+    Applicability,
+    ModelAdapter,
+    SkillCore,
+    SkillDefinition,
+)
+from skill_registry.domain.types import (
+    AdapterKey,
+    CommitSha,
+    ContentRef,
+    SemVer,
+    SkillName,
+    StepId,
+    version_key,
+)
+from skill_registry.domain.workflow import WorkflowDefinition, WorkflowStep
+
+__all__ = [
+    "NEW_MODEL_CONFIGS",
+    "AdapterKey",
+    "AdapterNotAvailableError",
+    "AdapterPolicy",
+    "Applicability",
+    "ApprovalDecision",
+    "AssetKind",
+    "CandidateRevision",
+    "Capability",
+    "CommitSha",
+    "ComparisonError",
+    "ContentRef",
+    "DecisionMismatchError",
+    "EvaluationRun",
+    "LifecycleError",
+    "MergePlan",
+    "MetricDelta",
+    "ModelAdapter",
+    "ModelProfile",
+    "OperationKind",
+    "PromotionError",
+    "PromotionResult",
+    "PromotionStatus",
+    "Provenance",
+    "ReleaseRevision",
+    "ReleaseState",
+    "ResolvedSkill",
+    "RevisionOrigin",
+    "RollbackError",
+    "RollbackEvent",
+    "RunConfig",
+    "RunMetrics",
+    "SemVer",
+    "SkillCore",
+    "SkillDefinition",
+    "SkillName",
+    "SplitPlan",
+    "StaleCandidateError",
+    "StepId",
+    "UpgradeComparison",
+    "ValidationOutcome",
+    "WorkflowDefinition",
+    "WorkflowStep",
+    "promote",
+    "resolve_skill",
+    "rollback",
+    "version_key",
+]

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from agent_opt.spec.frontmatter import FrontmatterError, split_frontmatter
-from agent_opt.spec.report import IssueCode
+from skill_registry.spec.frontmatter import FrontmatterError, split_frontmatter
+from skill_registry.spec.report import IssueCode
 
 
 def test_splits_mapping_and_body() -> None:

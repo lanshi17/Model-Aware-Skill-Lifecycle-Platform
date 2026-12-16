@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from agent_opt.domain.revision import AssetKind
-from agent_opt.domain.types import ContentRef
-from agent_opt.storage.git import (
+from skill_registry.domain.revision import AssetKind
+from skill_registry.domain.types import ContentRef
+from skill_registry.storage.git import (
     GitContentStore,
     GitStoreError,
     NothingToCommitError,

@@ -1,12 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" width="1200" height="500" role="img" aria-label="AgentOpt architecture">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" width="1200" height="500" role="img" aria-label="SkillRegistry architecture">
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M 0 1 L 9 5 L 0 9 z" fill="#7c8aa8"/>
     </marker>
   </defs>
   <rect width="1200" height="500" rx="20" fill="#f5f7fb"/>
-  <text x="40" y="44" fill="#17203a" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="19" font-weight="700">AgentOpt</text>
-  <text x="1160" y="44" text-anchor="end" fill="#60708f" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="13">local-first · approval-gated · self-evolving · AgentOpt series</text>
+  <text x="40" y="44" fill="#17203a" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="19" font-weight="700">SkillRegistry</text>
+  <text x="1160" y="44" text-anchor="end" fill="#60708f" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="13">local-first · approval-gated · self-evolving · Microsoft AgentOpt series</text>
 
   <!-- top row -->
   <g font-family="Inter, ui-sans-serif, system-ui, sans-serif">

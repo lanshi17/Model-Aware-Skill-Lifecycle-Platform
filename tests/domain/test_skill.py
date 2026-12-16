@@ -5,10 +5,10 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from agent_opt.domain.errors import AdapterNotAvailableError
-from agent_opt.domain.model import Capability, ModelProfile
-from agent_opt.domain.resolver import AdapterPolicy, resolve_skill
-from agent_opt.domain.skill import ModelAdapter, SkillCore, SkillDefinition
+from skill_registry.domain.errors import AdapterNotAvailableError
+from skill_registry.domain.model import Capability, ModelProfile
+from skill_registry.domain.resolver import AdapterPolicy, resolve_skill
+from skill_registry.domain.skill import ModelAdapter, SkillCore, SkillDefinition
 
 
 def _profile(adapter_key: str | None = None) -> ModelProfile:

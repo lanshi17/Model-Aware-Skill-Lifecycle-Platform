@@ -7,14 +7,14 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import ValidationError
 
-from agent_opt.domain.revision import (
+from skill_registry.domain.revision import (
     AssetKind,
     CandidateRevision,
     ReleaseRevision,
     ReleaseState,
 )
-from agent_opt.domain.types import ContentRef
-from agent_opt.storage.records import SkillRecord, WorkflowRecord
+from skill_registry.domain.types import ContentRef
+from skill_registry.storage.records import SkillRecord, WorkflowRecord
 
 _NOW = datetime(2026, 1, 1, tzinfo=UTC)
 

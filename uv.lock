@@ -713,7 +713,7 @@ wheels = [
 ]
 
 [[package]]
-name = "agent-opt"
+name = "skill-registry"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
