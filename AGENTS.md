@@ -65,6 +65,7 @@ Optimizer contract: `SubprocessOptimizer` sends one `OptimizerRequest` JSON obje
 - Routing/usage: `uv run skill-registry search QUERY --top 5 [--visible|--hidden] [--usage-aware] [--usage-weight 0.25] --json`, `uv run skill-registry usage report --skills-root ~/.agents/skills --missing --sort calls|usage_score|search_bias|search_priority|name --json` (aliases `usage summary`; `--local-only`, `--backfill`, `--since`).
 - Evaluation: `uv run skill-registry evaluate --help`; task sets are directories with `cases.json`/`cases.jsonl` and `evaluator.json`.
 - Evaluation analytics: `uv run skill-registry ingest --help`, `uv run skill-registry report --help`; see `docs/evaluation-analytics.md` for natural keys, DQ codes, tolerances, bootstrap, and reproducibility.
+- Interop production verification: `scripts/verify.sh [--real-smoke]` runs ruff/mypy/pytest/coverage and optional real smoke; `uv run pytest -q tests/interop/` covers real DSH ACP runtime (skips without DSH), while `uv run pytest -q -m real_smoke` is gated by `SKILL_REGISTRY_REAL_SMOKE=1` and skips listing missing credentials; `uv run python scripts/interop_smoke.py [--check] [--report PATH]` produces the auditable smoke matrix JSON. See `docs/interop-protocols.md`.
 
 Format-only check for a future skill, requiring a separately installed CLI: `skills-ref validate ./skills/medical-literature`. It is not installed in this environment and is not a behavioral test.
 

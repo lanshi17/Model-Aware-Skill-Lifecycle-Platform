@@ -384,6 +384,15 @@ class _AcpSession:
             else:
                 self._notification(method_name, message.get("params"))
 
+    def notify(self, method: str, params: Mapping[str, Any]) -> None:
+        self._process.send(
+            {
+                "jsonrpc": "2.0",
+                "method": method,
+                "params": params,
+            }
+        )
+
     def _decode(self, line: str) -> dict[str, Any]:
         try:
             payload: Any = json.loads(line)
@@ -622,6 +631,8 @@ class AcpHarness:
             else self._working_directory
         )
         process = _AgentProcess(self._command, cwd)
+        session: _AcpSession | None = None
+        session_id: str | None = None
         try:
             session = _AcpSession(
                 process,
@@ -629,7 +640,7 @@ class AcpHarness:
                 task_id=request.task_id,
                 policy=self._permission_policy,
             )
-            session.request(
+            initialize_result = session.request(
                 "initialize",
                 {
                     "protocolVersion": _PROTOCOL_VERSION,
@@ -640,14 +651,19 @@ class AcpHarness:
                     },
                 },
             )
+            supports_close = _supports_session_close(initialize_result)
             cwd_text = str(Path(cwd or Path.cwd()).resolve())
             new_session = session.request(
                 "session/new",
                 {"cwd": cwd_text, "mcpServers": []},
             )
-            session_id = new_session.get("sessionId")
-            if not isinstance(session_id, str) or not session_id.strip():
+            session_id_value = new_session.get("sessionId")
+            if (
+                not isinstance(session_id_value, str)
+                or not session_id_value.strip()
+            ):
                 raise HarnessError("ACP session/new did not return a sessionId")
+            session_id = session_id_value
             prompt_request = _prompt_request(session_id, request)
             started = time.monotonic()
             prompt_result = session.request("session/prompt", prompt_request)
@@ -660,13 +676,23 @@ class AcpHarness:
             usage = prompt_result.get("usage")
             if isinstance(usage, dict):
                 session.state.usage = _json_mapping(usage)
-            return self._outcome(
+            if supports_close:
+                session.request("session/close", {"sessionId": session_id})
+                session_id = None
+            outcome = self._outcome(
                 request,
                 session.state,
                 stop_reason=stop_reason,
                 latency_ms=latency_ms,
             )
+            return outcome
         except BaseException:
+            if session is not None and session_id is not None:
+                try:
+                    session.notify("session/cancel", {"sessionId": session_id})
+                    time.sleep(0.1)
+                except HarnessError:
+                    pass
             process.kill()
             raise
         finally:
@@ -745,6 +771,17 @@ def _prompt_request(
         blocks.append({"type": "text", "text": request.instructions})
     blocks.append({"type": "text", "text": request.prompt})
     return {"sessionId": session_id, "prompt": blocks}
+
+
+def _supports_session_close(initialize_result: Mapping[str, Any]) -> bool:
+    capabilities = initialize_result.get("agentCapabilities")
+    if not isinstance(capabilities, dict):
+        return False
+    session_capabilities = capabilities.get("sessionCapabilities")
+    if not isinstance(session_capabilities, dict):
+        return False
+    close = session_capabilities.get("close")
+    return isinstance(close, dict) or close is True
 
 
 def _cost_usd(verdict: GraderVerdict, usage: Mapping[str, Any]) -> float:

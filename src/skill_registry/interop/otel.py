@@ -341,7 +341,11 @@ def _usage_attributes(usage: Mapping[str, Any]) -> dict[str, Any]:
     for attr_name, keys in pairs:
         for key in keys:
             value = usage.get(key)
-            if isinstance(value, int) and not isinstance(value, bool):
+            if (
+                isinstance(value, int)
+                and not isinstance(value, bool)
+                and value >= 0
+            ):
                 attributes[attr_name] = value
                 break
     return attributes

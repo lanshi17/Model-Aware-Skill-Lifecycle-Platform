@@ -1,0 +1,215 @@
+[
+  {
+    "resourceSpans": [
+      {
+        "resource": {
+          "attributes": [
+            {
+              "key": "service.name",
+              "value": {
+                "stringValue": "skill-registry"
+              }
+            },
+            {
+              "key": "skill_registry.semconv_version",
+              "value": {
+                "stringValue": "1.46.0"
+              }
+            }
+          ]
+        },
+        "scopeSpans": [
+          {
+            "scope": {
+              "name": "skill_registry.interop.otel",
+              "version": "0.1.0"
+            },
+            "spans": [
+              {
+                "attributes": [
+                  {
+                    "key": "skill_registry.device",
+                    "value": {
+                      "stringValue": "dev-a"
+                    }
+                  },
+                  {
+                    "key": "skill_registry.event",
+                    "value": {
+                      "stringValue": "skill.read"
+                    }
+                  },
+                  {
+                    "key": "skill_registry.skill.name",
+                    "value": {
+                      "stringValue": "alpha"
+                    }
+                  },
+                  {
+                    "key": "skill_registry.source",
+                    "value": {
+                      "stringValue": "mcp"
+                    }
+                  }
+                ],
+                "endTimeUnixNano": "1770091506000000000",
+                "kind": 1,
+                "name": "skill.read",
+                "spanId": "b97aacd1c3f33837",
+                "startTimeUnixNano": "1770091506000000000",
+                "status": {
+                  "code": 1
+                },
+                "traceId": "4255015a2f53c99d141b22df631d3e40"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "resourceSpans": [
+      {
+        "resource": {
+          "attributes": [
+            {
+              "key": "service.name",
+              "value": {
+                "stringValue": "skill-registry"
+              }
+            },
+            {
+              "key": "skill_registry.semconv_version",
+              "value": {
+                "stringValue": "1.46.0"
+              }
+            }
+          ]
+        },
+        "scopeSpans": [
+          {
+            "scope": {
+              "name": "skill_registry.interop.otel",
+              "version": "0.1.0"
+            },
+            "spans": [
+              {
+                "attributes": [
+                  {
+                    "key": "skill_registry.query.length",
+                    "value": {
+                      "intValue": "12"
+                    }
+                  },
+                  {
+                    "key": "skill_registry.query.sha256",
+                    "value": {
+                      "stringValue": "ec842c9fd97835e4c5c9632ef102952d0028db84e97188528d45d72b1c776389"
+                    }
+                  },
+                  {
+                    "key": "skill_registry.search.hits",
+                    "value": {
+                      "intValue": "2"
+                    }
+                  },
+                  {
+                    "key": "skill_registry.search.top_hit",
+                    "value": {
+                      "stringValue": "alpha"
+                    }
+                  },
+                  {
+                    "key": "skill_registry.usage_weight",
+                    "value": {
+                      "doubleValue": 0.25
+                    }
+                  }
+                ],
+                "endTimeUnixNano": "1770091507000000000",
+                "kind": 1,
+                "name": "skill.search",
+                "spanId": "cb2929a165e0142c",
+                "startTimeUnixNano": "1770091507000000000",
+                "status": {
+                  "code": 1
+                },
+                "traceId": "adda65646f49a8608f6aca7eba725ea6"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "resourceSpans": [
+      {
+        "resource": {
+          "attributes": [
+            {
+              "key": "service.name",
+              "value": {
+                "stringValue": "skill-registry"
+              }
+            },
+            {
+              "key": "skill_registry.semconv_version",
+              "value": {
+                "stringValue": "1.46.0"
+              }
+            }
+          ]
+        },
+        "scopeSpans": [
+          {
+            "scope": {
+              "name": "skill_registry.interop.otel",
+              "version": "0.1.0"
+            },
+            "spans": [
+              {
+                "attributes": [
+                  {
+                    "key": "skill_registry.event",
+                    "value": {
+                      "stringValue": "candidate.promoted"
+                    }
+                  },
+                  {
+                    "key": "skill_registry.reviewer",
+                    "value": {
+                      "stringValue": "tester"
+                    }
+                  },
+                  {
+                    "key": "skill_registry.skill.name",
+                    "value": {
+                      "stringValue": "alpha"
+                    }
+                  },
+                  {
+                    "key": "skill_registry.version",
+                    "value": {
+                      "stringValue": "1.2.0"
+                    }
+                  }
+                ],
+                "endTimeUnixNano": "1770091508000000000",
+                "kind": 1,
+                "name": "skill-registry.lifecycle",
+                "spanId": "d6bd180f1898970f",
+                "startTimeUnixNano": "1770091508000000000",
+                "status": {
+                  "code": 1
+                },
+                "traceId": "3bc8f65ae2a7530d6b13f2862a1fbc75"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+]

@@ -33,9 +33,9 @@ jobs:
         run: uv run ruff check .
 
       - name: Type-check
-        run: uv run mypy src tests
+        run: uv run python -m mypy src tests
 
       - name: Test with coverage
         run: |
-          uv run coverage run --branch -m pytest -q
-          uv run coverage report
+          uv run python -m coverage run --branch -m pytest -q -m "not real_smoke"
+          uv run python -m coverage report

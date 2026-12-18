@@ -181,7 +181,9 @@ uv run skill-registry evaluate ... \
    `session/request_permission` 按策略应答（`deny` 默认选择拒绝选项并计数；`allow-session` 优先选择
    `allow_once` 选项并在 trace 记录 `permission_allowances` 计数），
    不声明能力的 `fs/*` / `terminal/*` 等请求直接返回 JSON-RPC method-not-found（`-32601`）。
-6. 超时、提前退出、非 JSON、JSON-RPC error、非对象 result 等协议失败一律杀进程组并抛 `HarnessError`，中止 replay。
+6. 正常结束且 `initialize` 的 `agentCapabilities.sessionCapabilities.close` 存在时，发送
+   `session/close`（退出时兼容未声明该能力的 Agent，不发送）；超时、非 JSON、JSON-RPC error、
+   非对象 result 等协议失败先显式发送 `session/cancel` 通知，再杀进程组并抛 `HarnessError`，中止 replay。
 7. 调用 grader 子进程得到质量与门禁字段。
 8. 返回 `HarnessOutcome`。
 
@@ -252,6 +254,9 @@ uv run skill-registry export-otel --source events \
     `model_id` 回退；trace payload 的 `trace_dir` 可直接由 sidecar 提供，`--trace-dir` 可覆盖。
     trace_payload 的 `tool_calls` → 子 span `execute_tool <tool>`（`gen_ai.operation.name=execute_tool`、`gen_ai.tool.name`），
     usage 有则写 `gen_ai.usage.input_tokens` / `output_tokens`。
+    usage 形状边界：只映射非负整数 token 字段（`input_tokens`/`inputTokens`、
+    `output_tokens`/`outputTokens`）；布尔、字符串、负数与其它形状（例如 DSH 的上下文窗口
+    `{size, used}`）不臆造为 token 用量，成本只来自已有 cost 字段。
   - 账本 `skill.read` → `skill.read` span（不用 gen_ai 操作名），属性含 `skill_registry.event`、`skill.name`、`device`、`source`。
   - 账本 `skill.search` → `skill.search` span，属性含 query 长度与 SHA-256（默认不导出原文）、hits 数、top hit、`usage_weight`。
   - 其它生命周期事件 → `skill-registry.lifecycle` span，属性含 `skill_registry.event`、skill、version、reviewer（有则写）。
@@ -259,6 +264,10 @@ uv run skill-registry export-otel --source events \
   （评估 trace payload 写 `skill_registry.final_text`）。账本与 OMP hook 行为不变。
 - ID 幂等：`traceId` / `spanId` 由事件键（含事件时间/device/data）或评估记录 run/case/config 键哈希派生，
   重复导出同输入产生相同 ID，collector 可按 ID 去重。
+- 规范一致性：`tests/fixtures/otel_events_golden.json` 与 `otel_evaluation_golden.json` 固定完整
+  OTLP/JSON 批次，测试逐字段校验 span kind（CLIENT=3 / INTERNAL=1）、resource attrs
+  （`service.name`、`skill_registry.semconv_version=1.46.0`）、事件/评估 attrs、status code 与
+  JSON 字段类型，并验证重复导出字节稳定。
 - 失败语义：输入缺失/损坏、输出写入失败、POST 失败均非零退出并打印 stderr；导出是独立后处理，不影响 `evaluate`。
 - `evaluate --records-dir` 会在 run 目录写非 JSONL 的 `evaluation.meta` 元数据 sidecar（`skill_name`、`harness_id`，
   可选 `trace_dir`），不改变既有 case JSONL 模型与 schema，也不会被 analytics ingest 扫描。
@@ -286,6 +295,9 @@ uv run skill-registry mcp server-json --output server.json
   `version` 与包版本一致、`packages[0]` 为 `{registryType:"pypi", identifier:"skill-registry", version, transport:{type:"stdio"}}`。
 - 只读语义：缺失 registry/技能目录时返回空 `skills` 且不创建数据库；损坏 registry 以错误退出并写 stderr；
   `--output -` 或省略 `--output` 写 stdout，其余写文件并打印 `written: <path>`。
+- 字段边界校验：`A2AAgentCard.url` 必须是非空绝对 URI（scheme + authority，且不含空白）；
+  `McpServerMetadata.name` 必须是 `namespace/name` 形态；`version` 与 package `version` 使用
+  SemVer；未知字段一律 `extra="forbid"` 拒绝。
 
 ## 安全边界
 
@@ -301,14 +313,31 @@ uv run skill-registry mcp server-json --output server.json
 ```bash
 uv run pytest -q tests/test_interop_tools.py tests/test_interop_mcp.py \
   tests/test_interop_acp.py tests/test_interop_otel.py tests/test_interop_agent_card.py
+uv run pytest -q tests/interop/  # DSH ACP 真实 server 测试（缺 DSH 时 skip）；real_smoke 默认 skip
 uv run pytest -q tests/test_sample_assets.py   # 默认 json harness 路径回归
 uv run ruff check . && uv run mypy src tests
+scripts/verify.sh                    # ruff + mypy + pytest + coverage
+SKILL_REGISTRY_REAL_SMOKE=1 \
+  uv run python scripts/interop_smoke.py --report .skill-registry/real-smoke.json
 ```
 
 覆盖：工具契约与路径/大小/软事件失败、MCP 只读/写模式与逐行 JSON-RPC、`resources/*`、
 fake ACP agent 的正常/权限拒绝/会话放行/超时/提前退出/协议错误/evaluate 全链路、
-grader 失败语义、OTel golden 字段/默认脱敏/`--include-payload`/ID 稳定/POST/损坏输入。
+grader 失败语义、OTel golden 字段/默认脱敏/`--include-payload`/ID 稳定/本地 OTLP collector POST/损坏输入。
 真实 MCP host smoke 已记录于上节。
+
+### 真实运行时与凭据门控测试矩阵
+
+- `tests/interop/test_dsh_acp.py`：真实 DSH ACP server（本地 OpenAI-compatible mock provider
+  生成 tool_call/`session/update`/权限请求）覆盖 `DENY` 与 `ALLOW_SESSION`、
+  `tool_call` 去重、usage、超时取消与进程清理、六配置 evaluate → `ingest` → `report` → `compare`；
+  缺 node/DSH 时 skip。
+- `tests/interop/test_real_smoke.py`（marker `real_smoke`）：需显式
+  `SKILL_REGISTRY_REAL_SMOKE=1`；检查 Claude Code/Codex MCP 实际 tool call（事件账本与 usage
+  report）、DSH ACP 真实 provider replay（需 `DEEPSEEK_API_KEY`）；本地 OTLP collector POST
+  不需要外部凭据但仍受门控。缺凭据时 pytest.skip 并列出全部缺失项。
+- `scripts/interop_smoke.py`：一键运行上述矩阵并输出可审计 JSON；`--check` 只检查缺失项。
+- CI 运行 `pytest -m "not real_smoke"`，默认不依赖任何外部凭据；DSH 测试在无 DSH 环境自动 skip。
 
 ### 真实 ACP Agent 手工 replay（本会话实测：DSH ACP）
 

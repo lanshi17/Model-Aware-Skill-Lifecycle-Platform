@@ -6,11 +6,14 @@ import json
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from skill_registry import __version__
 from skill_registry.cli import main
 from skill_registry.interop.agent_card import (
+    A2AAgentCard,
     AgentCardError,
+    McpServerMetadata,
     agent_card_json,
     build_a2a_agent_card,
     build_mcp_server_metadata,
@@ -157,6 +160,110 @@ def test_mcp_server_metadata_contract() -> None:
     assert build_mcp_server_metadata(version="9.9.9").version == "9.9.9"
 
 
+def test_a2a_and_server_json_conformance_fields(tmp_path: Path) -> None:
+    root, database = _seed(tmp_path)
+    card_payload = json.loads(
+        agent_card_json(
+            build_a2a_agent_card(skills_root=root, database=database)
+        )
+    )
+    assert set(card_payload) == {
+        "protocolVersion",
+        "name",
+        "description",
+        "url",
+        "version",
+        "capabilities",
+        "defaultInputModes",
+        "defaultOutputModes",
+        "skills",
+    }
+    assert card_payload["protocolVersion"] == "1.0"
+    assert card_payload["url"].startswith("local://")
+    assert set(card_payload["capabilities"]) == {
+        "streaming",
+        "pushNotifications",
+        "stateTransitionHistory",
+    }
+    assert all(
+        isinstance(value, bool)
+        for value in card_payload["capabilities"].values()
+    )
+    assert card_payload["defaultInputModes"] == ["text/plain"]
+    assert card_payload["defaultOutputModes"] == ["text/plain"]
+    assert card_payload["skills"]
+    assert set(card_payload["skills"][0]) == {
+        "id",
+        "name",
+        "description",
+        "tags",
+        "examples",
+    }
+    server_payload = json.loads(server_metadata_json(build_mcp_server_metadata()))
+    assert set(server_payload) == {
+        "schemaVersion",
+        "name",
+        "description",
+        "version",
+        "packages",
+    }
+    assert "/" in server_payload["name"]
+    explicit = McpServerMetadata.model_validate(
+        {
+            "schemaVersion": "2025-09-29",
+            "name": "com.example/skill-registry",
+            "description": "x",
+            "version": "0.1.0",
+            "packages": [
+                {
+                    "registryType": "pypi",
+                    "identifier": "skill-registry",
+                    "version": "0.1.0",
+                    "transport": {"type": "stdio"},
+                }
+            ],
+        }
+    )
+    assert explicit.name == "com.example/skill-registry"
+    assert set(server_payload["packages"][0]) == {
+        "registryType",
+        "identifier",
+        "version",
+        "transport",
+    }
+    assert server_payload["packages"][0]["transport"] == {"type": "stdio"}
+
+
+def test_metadata_boundary_validates_urls_names_and_versions() -> None:
+    for bad_url in ("", "   ", "not-a-url", "http://", "local://a b"):
+        with pytest.raises(ValidationError):
+            A2AAgentCard(url=bad_url)
+    assert A2AAgentCard(url="https://example.com/agent").url == (
+        "https://example.com/agent"
+    )
+    with pytest.raises(ValidationError):
+        build_mcp_server_metadata(version="not-semver")
+    with pytest.raises(ValidationError):
+        McpServerMetadata.model_validate(
+            {
+                "schemaVersion": "2025-09-29",
+                "name": "invalid-name",
+                "description": "x",
+                "version": "0.1.0",
+                "packages": [
+                    {
+                        "registryType": "pypi",
+                        "identifier": "skill-registry",
+                        "version": "0.1.0",
+                        "transport": {"type": "stdio"},
+                    }
+                ],
+            }
+        )
+    with pytest.raises(ValidationError):
+        McpServerMetadata.model_validate({"unexpected": 1})
+
+
 def test_cli_agent_card_and_server_json(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -257,3 +364,19 @@ def test_cli_agent_card_and_server_json(
         == 1
     )
     assert "could not read registry" in capsys.readouterr().err
+    assert (
+        main(
+            [
+                "mcp",
+                "agent-card",
+                "--skills-root",
+                str(root),
+                "--database",
+                str(database),
+                "--url",
+                "not-a-url",
+            ]
+        )
+        == 1
+    )
+    assert "url" in capsys.readouterr().err

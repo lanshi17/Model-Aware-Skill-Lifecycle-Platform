@@ -34,6 +34,10 @@ exclude = ["third_party"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+markers = [
+  "dsh_acp: exercises the optional installed DSH ACP runtime with a local mock provider",
+  "real_smoke: opts into real external host/model and collector smoke via SKILL_REGISTRY_REAL_SMOKE=1",
+]
 
 [tool.coverage.run]
 branch = true

@@ -32,6 +32,8 @@ from skill_registry.interop.otel import (
 from skill_registry.storage.traces import DirectoryTraceStore
 
 _BASE = datetime(2026, 2, 3, 4, 5, 6, tzinfo=UTC)
+_FIXTURES = Path(__file__).resolve().parent / "fixtures"
+_HEX = set("0123456789abcdef")
 
 
 def _attr_map(span: dict[str, Any]) -> dict[str, Any]:
@@ -64,6 +66,45 @@ def _resource_attrs(batch: dict[str, Any]) -> dict[str, Any]:
         value = attribute["value"]
         result[attribute["key"]] = value.get("stringValue")
     return result
+
+
+def _assert_span_schema(span: dict[str, Any]) -> None:
+    assert set(span) >= {
+        "traceId",
+        "spanId",
+        "name",
+        "kind",
+        "startTimeUnixNano",
+        "endTimeUnixNano",
+        "attributes",
+        "status",
+    }
+    assert len(span["traceId"]) == 32
+    assert set(span["traceId"]) <= _HEX
+    assert len(span["spanId"]) == 16
+    assert set(span["spanId"]) <= _HEX
+    assert span["kind"] in {1, 3}
+    assert span["startTimeUnixNano"].isdigit()
+    assert span["endTimeUnixNano"].isdigit()
+    assert span["status"] == {"code": 1}
+    for attribute in span["attributes"]:
+        assert set(attribute) == {"key", "value"}
+        assert set(attribute["value"]) <= {
+            "stringValue",
+            "intValue",
+            "doubleValue",
+            "boolValue",
+        }
+
+
+def _assert_batch_schema(batch: dict[str, Any]) -> None:
+    resource = _resource_attrs(batch)
+    assert resource["service.name"] == "skill-registry"
+    assert resource["skill_registry.semconv_version"] == "1.46.0"
+    spans = _batch_spans(batch)
+    assert spans
+    for span in spans:
+        _assert_span_schema(span)
 
 
 def _write_event_log(tmp_path: Path) -> Path:
@@ -191,6 +232,137 @@ def test_events_export_golden_redaction_and_stable_ids(tmp_path: Path) -> None:
         == 0
     )
     assert second.read_text(encoding="utf-8") == text
+
+
+def test_otlp_golden_fixtures_match_export(tmp_path: Path) -> None:
+    event_log = _write_event_log(tmp_path)
+    events_output = tmp_path / "events-golden.json"
+    assert (
+        main(
+            [
+                "export-otel",
+                "--source",
+                "events",
+                "--event-log",
+                str(event_log),
+                "--output",
+                str(events_output),
+            ]
+        )
+        == 0
+    )
+    events_payload = json.loads(
+        events_output.read_text(encoding="utf-8")
+    )
+    expected_events = json.loads(
+        (_FIXTURES / "otel_events_golden.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert events_payload == expected_events
+    for batch in events_payload:
+        _assert_batch_schema(batch)
+
+    records_dir = tmp_path / "golden-records"
+    trace_dir = tmp_path / "golden-traces"
+    DirectoryTraceStore(trace_dir).save(
+        "acp/fake/ts/c1",
+        {
+            "final_text": "secret final task",
+            "tool_calls": [
+                {"name": "read_file", "status": "completed"},
+                {"name": "search", "status": "completed"},
+            ],
+            "usage": {"input_tokens": 10, "output_tokens": 4},
+        },
+    )
+    write_case_records(
+        {RunConfig.NEW_CORE_ADAPTER: (_record("c1"),)},
+        records_dir,
+        run_id="run-1",
+        metadata={
+            "skill_name": "medical-literature",
+            "harness_id": "fake-harness",
+            "trace_dir": str(trace_dir),
+        },
+    )
+    evaluation_output = tmp_path / "evaluation-golden.json"
+    assert (
+        main(
+            [
+                "export-otel",
+                "--source",
+                "evaluation",
+                "--records-dir",
+                str(records_dir),
+                "--run-id",
+                "run-1",
+                "--output",
+                str(evaluation_output),
+            ]
+        )
+        == 0
+    )
+    evaluation_payload = json.loads(
+        evaluation_output.read_text(encoding="utf-8")
+    )
+    expected_evaluation = json.loads(
+        (_FIXTURES / "otel_evaluation_golden.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert evaluation_payload == expected_evaluation
+    for batch in evaluation_payload:
+        _assert_batch_schema(batch)
+    parent, *tools = _batch_spans(evaluation_payload[0])
+    assert parent["kind"] == 3
+    assert [span["kind"] for span in tools] == [1, 1]
+    assert all(
+        span["parentSpanId"] == parent["spanId"] for span in tools
+    )
+
+
+def test_trace_usage_shape_boundaries(tmp_path: Path) -> None:
+    records_dir = tmp_path / "usage-records"
+    _write_records(records_dir, [_record("c1")])
+    trace_dir = tmp_path / "usage-traces"
+    DirectoryTraceStore(trace_dir).save(
+        "acp/fake/ts/c1",
+        {
+            "usage": {
+                "input_tokens": -1,
+                "output_tokens": 2,
+                "inputTokens": 5,
+                "outputTokens": True,
+                "cost": "0.5",
+            },
+            "tool_calls": "not-a-list",
+        },
+    )
+    output = tmp_path / "usage.jsonl"
+    assert (
+        main(
+            [
+                "export-otel",
+                "--source",
+                "evaluation",
+                "--records-dir",
+                str(records_dir),
+                "--trace-dir",
+                str(trace_dir),
+                "--output",
+                str(output),
+            ]
+        )
+        == 0
+    )
+    attrs = _attr_map(
+        _batch_spans(
+            json.loads(output.read_text(encoding="utf-8").splitlines()[0])
+        )[0]
+    )
+    assert attrs["gen_ai.usage.input_tokens"] == 5
+    assert attrs["gen_ai.usage.output_tokens"] == 2
 
 
 def test_events_include_payload_since_json_and_stdout(
@@ -482,6 +654,70 @@ def test_events_otlp_endpoint_post_and_failure(
                 otlp_endpoint="http://127.0.0.1:1/v1/traces",
             )
         )
+
+
+def test_evaluation_otlp_endpoint_post_and_collector_error(
+    tmp_path: Path,
+) -> None:
+    records_dir = tmp_path / "records"
+    trace_dir = tmp_path / "traces"
+    DirectoryTraceStore(trace_dir).save(
+        "acp/fake/ts/c1",
+        {"tool_calls": [{"name": "read_file", "status": "completed"}],
+         "usage": {"input_tokens": 1, "output_tokens": 2}},
+    )
+    _write_records(records_dir, [_record("c1")])
+    received: list[dict[str, Any]] = []
+    status = {"code": 200}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            body = self.rfile.read(length)
+            received.append(json.loads(body))
+            self.send_response(status["code"])
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, fmt: str, *args: Any) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        endpoint = f"http://127.0.0.1:{server.server_port}/v1/traces"
+        output = tmp_path / "evaluation-otlp.jsonl"
+        result = export_otel(
+            OtelExportRequest(
+                source="evaluation",
+                records_dir=records_dir,
+                trace_dir=trace_dir,
+                output=output,
+                otlp_endpoint=endpoint,
+            )
+        )
+        assert result.posted == 1
+        assert len(received) == 1
+        written = [
+            json.loads(line)
+            for line in output.read_text(encoding="utf-8").splitlines()
+        ]
+        assert received == written
+        _assert_batch_schema(received[0])
+        status["code"] = 500
+        with pytest.raises(OtelExportError, match="could not POST"):
+            export_otel(
+                OtelExportRequest(
+                    source="evaluation",
+                    records_dir=records_dir,
+                    trace_dir=trace_dir,
+                    otlp_endpoint=endpoint,
+                )
+            )
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def _record(

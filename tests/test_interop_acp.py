@@ -390,6 +390,55 @@ def test_acp_timeout_and_grader_failure(tmp_path: Path) -> None:
         ).run(_request(tmp_path))
 
 
+def test_acp_session_close_and_timeout_cancel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    method_log = tmp_path / "methods.jsonl"
+    monkeypatch.setenv("FAKE_ACP_METHOD_LOG", str(method_log))
+    harness = AcpHarness(
+        _agent_command("normal"),
+        timeout_seconds=10,
+        grader=_grader(),
+    )
+    harness.run(_request(tmp_path))
+    methods = [
+        json.loads(line)["method"]
+        for line in method_log.read_text(encoding="utf-8").splitlines()
+    ]
+    assert methods.index("session/close") > methods.index("session/prompt")
+
+    method_log.write_text("", encoding="utf-8")
+    no_close = AcpHarness(
+        _agent_command("no-close-capability"),
+        timeout_seconds=10,
+        grader=_grader(),
+    )
+    no_close.run(_request(tmp_path))
+    no_close_methods = [
+        json.loads(line)["method"]
+        for line in method_log.read_text(encoding="utf-8").splitlines()
+    ]
+    assert "session/close" not in no_close_methods
+
+    method_log.write_text("", encoding="utf-8")
+    slow = AcpHarness(
+        _agent_command("cancel-log"),
+        timeout_seconds=0.2,
+        grader=_grader(),
+    )
+    with pytest.raises(HarnessError, match="timed out"):
+        slow.run(_request(tmp_path))
+    entries = [
+        json.loads(line)
+        for line in method_log.read_text(encoding="utf-8").splitlines()
+    ]
+    cancel_messages = [
+        entry for entry in entries if entry["method"] == "session/cancel"
+    ]
+    assert cancel_messages
+    assert cancel_messages[-1]["params"] == {"sessionId": "session-1"}
+
+
 def _write_skill(root: Path) -> Path:
     skill = root / "medical-literature"
     adapter = skill / "adapters" / "claude-next"

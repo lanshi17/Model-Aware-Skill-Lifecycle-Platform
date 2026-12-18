@@ -332,9 +332,11 @@ CI 等价命令对应 `.github/workflows/ci.yml`：`uv sync --locked` → ruff �
 - 统一技能库运维指南：[docs/unified-skill-library.md](docs/unified-skill-library.md)
 - 自进化编排与 AgentOpt 适配：[docs/evolution-orchestrator.md](docs/evolution-orchestrator.md)
 - 评估分析细节：[docs/evaluation-analytics.md](docs/evaluation-analytics.md)
+- 通用协议接入与真实运行时验收：[docs/interop-protocols.md](docs/interop-protocols.md)
 - 合成评估演示：[docs/synthetic-demo.md](docs/synthetic-demo.md)
 - 规模验证计时记录：[docs/scale-timing.json](docs/scale-timing.json)
 - 仓库开发与契约说明：[AGENTS.md](AGENTS.md)
 - 真实样例 Skill：[skills/medical-literature](skills/medical-literature)、[skills/clinical-trial-extraction](skills/clinical-trial-extraction)
 - 样例 Workflow：[workflows/clinical-evidence-review/workflow.json](workflows/clinical-evidence-review/workflow.json)
 - CLI 总览：`uv run skill-registry --help`
+- 统一验证脚本：`scripts/verify.sh`（ruff/mypy/pytest/coverage）；`scripts/interop_smoke.py`（凭据门控真实 MCP/ACP/OTLP 冒烟）

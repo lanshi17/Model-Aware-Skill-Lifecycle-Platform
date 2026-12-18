@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from typing import Any
@@ -12,6 +13,22 @@ from typing import Any
 def _send(payload: dict[str, Any]) -> None:
     sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
     sys.stdout.flush()
+
+
+def _log_method(message: dict[str, Any]) -> None:
+    path = os.environ.get("FAKE_ACP_METHOD_LOG")
+    if path:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(
+                json.dumps(
+                    {
+                        "method": message.get("method"),
+                        "id": message.get("id"),
+                        "params": message.get("params"),
+                    }
+                )
+                + "\n"
+            )
 
 
 def _read() -> dict[str, Any] | None:
@@ -184,6 +201,7 @@ def main() -> int:
         if "method" not in message:
             continue
         method = message["method"]
+        _log_method(message)
         request_id = message.get("id")
         params = message.get("params") or {}
         if method == "initialize":
@@ -196,11 +214,16 @@ def main() -> int:
                     }
                 )
                 continue
+            capabilities: dict[str, Any] = {
+                "sessionCapabilities": {"close": {}}
+            }
+            if mode == "no-close-capability":
+                capabilities = {}
             _result(
                 request_id,
                 {
                     "protocolVersion": 1,
-                    "agentCapabilities": {},
+                    "agentCapabilities": capabilities,
                     "agentInfo": {"name": "fake-acp", "version": "0.1.0"},
                 },
             )
@@ -211,6 +234,8 @@ def main() -> int:
             pending[request_id] = str(params.get("cwd"))
             _result(request_id, {"sessionId": session_id})
         elif method == "session/prompt":
+            if mode == "cancel-log":
+                continue
             if mode == "sleep":
                 time.sleep(30)
             if mode == "exit":
@@ -250,7 +275,7 @@ def main() -> int:
                 _permission_flow(session_id, mode)
             if mode == "fs":
                 _fs_flow(session_id)
-            if mode in {"normal", "long-text"}:
+            if mode in {"normal", "long-text", "no-close-capability"}:
                 if mode == "long-text":
                     _update(
                         session_id,
@@ -325,8 +350,10 @@ def main() -> int:
                     "usage": {"input_tokens": 10, "output_tokens": 4},
                 },
             )
-        elif method == "session/cancel":
+        elif method == "session/close":
             _result(request_id, {})
+        elif method == "session/cancel" and mode == "cancel-log":
+            time.sleep(30)
 
 
 if __name__ == "__main__":

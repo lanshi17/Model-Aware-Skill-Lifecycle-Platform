@@ -1,0 +1,219 @@
+[
+  {
+    "resourceSpans": [
+      {
+        "resource": {
+          "attributes": [
+            {
+              "key": "service.name",
+              "value": {
+                "stringValue": "skill-registry"
+              }
+            },
+            {
+              "key": "skill_registry.semconv_version",
+              "value": {
+                "stringValue": "1.46.0"
+              }
+            }
+          ]
+        },
+        "scopeSpans": [
+          {
+            "scope": {
+              "name": "skill_registry.interop.otel",
+              "version": "0.1.0"
+            },
+            "spans": [
+              {
+                "attributes": [
+                  {
+                    "key": "gen_ai.agent.name",
+                    "value": {
+                      "stringValue": "fake-harness"
+                    }
+                  },
+                  {
+                    "key": "gen_ai.operation.name",
+                    "value": {
+                      "stringValue": "invoke_agent"
+                    }
+                  },
+                  {
+                    "key": "gen_ai.request.model",
+                    "value": {
+                      "stringValue": "model-x"
+                    }
+                  },
+                  {
+                    "key": "gen_ai.usage.input_tokens",
+                    "value": {
+                      "intValue": "10"
+                    }
+                  },
+                  {
+                    "key": "gen_ai.usage.output_tokens",
+                    "value": {
+                      "intValue": "4"
+                    }
+                  },
+                  {
+                    "key": "skill_registry.eval.case.id",
+                    "value": {
+                      "stringValue": "c1"
+                    }
+                  },
+                  {
+                    "key": "skill_registry.eval.config",
+                    "value": {
+                      "stringValue": "new-model+core-adapter"
+                    }
+                  },
+                  {
+                    "key": "skill_registry.eval.cost_usd",
+                    "value": {
+                      "doubleValue": 0.01
+                    }
+                  },
+                  {
+                    "key": "skill_registry.eval.human_interventions",
+                    "value": {
+                      "intValue": "0"
+                    }
+                  },
+                  {
+                    "key": "skill_registry.eval.latency_ms",
+                    "value": {
+                      "intValue": "25"
+                    }
+                  },
+                  {
+                    "key": "skill_registry.eval.quality",
+                    "value": {
+                      "doubleValue": 0.8
+                    }
+                  },
+                  {
+                    "key": "skill_registry.eval.regression",
+                    "value": {
+                      "boolValue": false
+                    }
+                  },
+                  {
+                    "key": "skill_registry.eval.run.id",
+                    "value": {
+                      "stringValue": "run-1"
+                    }
+                  },
+                  {
+                    "key": "skill_registry.eval.safety_violation",
+                    "value": {
+                      "boolValue": false
+                    }
+                  },
+                  {
+                    "key": "skill_registry.eval.success",
+                    "value": {
+                      "boolValue": true
+                    }
+                  },
+                  {
+                    "key": "skill_registry.eval.tool_calls",
+                    "value": {
+                      "intValue": "2"
+                    }
+                  },
+                  {
+                    "key": "skill_registry.evaluator.id",
+                    "value": {
+                      "stringValue": "ev"
+                    }
+                  },
+                  {
+                    "key": "skill_registry.skill.name",
+                    "value": {
+                      "stringValue": "medical-literature"
+                    }
+                  },
+                  {
+                    "key": "skill_registry.skill.version",
+                    "value": {
+                      "stringValue": "1.0.0"
+                    }
+                  },
+                  {
+                    "key": "skill_registry.task_set.id",
+                    "value": {
+                      "stringValue": "ts"
+                    }
+                  }
+                ],
+                "endTimeUnixNano": "25000000",
+                "kind": 3,
+                "name": "invoke_agent fake-harness",
+                "spanId": "682008db8523ebaa",
+                "startTimeUnixNano": "0",
+                "status": {
+                  "code": 1
+                },
+                "traceId": "cb33e025f057e3953608a1310def2720"
+              },
+              {
+                "attributes": [
+                  {
+                    "key": "gen_ai.operation.name",
+                    "value": {
+                      "stringValue": "execute_tool"
+                    }
+                  },
+                  {
+                    "key": "gen_ai.tool.name",
+                    "value": {
+                      "stringValue": "read_file"
+                    }
+                  }
+                ],
+                "endTimeUnixNano": "25000000",
+                "kind": 1,
+                "name": "execute_tool read_file",
+                "parentSpanId": "682008db8523ebaa",
+                "spanId": "b2f65064e0f36a63",
+                "startTimeUnixNano": "0",
+                "status": {
+                  "code": 1
+                },
+                "traceId": "cb33e025f057e3953608a1310def2720"
+              },
+              {
+                "attributes": [
+                  {
+                    "key": "gen_ai.operation.name",
+                    "value": {
+                      "stringValue": "execute_tool"
+                    }
+                  },
+                  {
+                    "key": "gen_ai.tool.name",
+                    "value": {
+                      "stringValue": "search"
+                    }
+                  }
+                ],
+                "endTimeUnixNano": "25000000",
+                "kind": 1,
+                "name": "execute_tool search",
+                "parentSpanId": "682008db8523ebaa",
+                "spanId": "7519de55430f9aa7",
+                "startTimeUnixNano": "0",
+                "status": {
+                  "code": 1
+                },
+                "traceId": "cb33e025f057e3953608a1310def2720"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+]

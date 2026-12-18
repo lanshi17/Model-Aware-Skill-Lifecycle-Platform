@@ -10,11 +10,19 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+)
 
 from skill_registry import __version__
 from skill_registry.domain.errors import LifecycleError
+from skill_registry.domain.types import SemVer
 from skill_registry.events import default_skills_root
 from skill_registry.interop.limits import FileBoundaryError, read_utf8_bounded
 from skill_registry.spec.skill_md import parse_skill_markdown
@@ -66,10 +74,10 @@ class A2AAgentCard(BaseModel):
     protocol_version: str = Field(
         default=AGENT_CARD_PROTOCOL_VERSION, alias="protocolVersion"
     )
-    name: str = "skill-registry"
-    description: str = _DESCRIPTION
+    name: str = Field(default="skill-registry", min_length=1)
+    description: str = Field(default=_DESCRIPTION, min_length=1)
     url: str = "local://skill-registry"
-    version: str = __version__
+    version: str = Field(default=__version__, min_length=1)
     capabilities: A2ACardCapabilities = Field(
         default_factory=A2ACardCapabilities
     )
@@ -80,6 +88,16 @@ class A2AAgentCard(BaseModel):
         default=("text/plain",), alias="defaultOutputModes"
     )
     skills: tuple[A2ASkill, ...] = ()
+
+    @field_validator("url")
+    @classmethod
+    def _valid_url(cls, value: str) -> str:
+        if not value.strip() or any(char.isspace() for char in value):
+            raise ValueError("url must be a non-blank URI without whitespace")
+        parsed = urlsplit(value)
+        if not parsed.scheme or not parsed.netloc:
+            raise ValueError("url must include a scheme and authority")
+        return value
 
 
 class McpTransportMetadata(BaseModel):
@@ -98,8 +116,8 @@ class McpPackageMetadata(BaseModel):
     registry_type: Literal["pypi"] = Field(
         default="pypi", alias="registryType"
     )
-    identifier: str = "skill-registry"
-    version: str = __version__
+    identifier: str = Field(default="skill-registry", min_length=1)
+    version: SemVer = __version__
     transport: McpTransportMetadata = Field(
         default_factory=McpTransportMetadata
     )
@@ -113,12 +131,24 @@ class McpServerMetadata(BaseModel):
     schema_version: str = Field(
         default=MCP_REGISTRY_SCHEMA_VERSION, alias="schemaVersion"
     )
-    name: str = _MCP_SERVER_NAME
-    description: str = _DESCRIPTION
-    version: str = __version__
+    name: str = Field(default=_MCP_SERVER_NAME, min_length=1)
+    description: str = Field(default=_DESCRIPTION, min_length=1)
+    version: SemVer = __version__
     packages: tuple[McpPackageMetadata, ...] = Field(
-        default_factory=lambda: (McpPackageMetadata(),)
+        default_factory=lambda: (McpPackageMetadata(),), min_length=1
     )
+
+    @field_validator("name")
+    @classmethod
+    def _registry_name(cls, value: str) -> str:
+        if (
+            "/" not in value
+            or any(char.isspace() for char in value)
+            or value.startswith("/")
+            or value.endswith("/")
+        ):
+            raise ValueError("registry name must be a non-blank namespace/name")
+        return value
 
 
 def _registry_records(database: Path | str | None) -> tuple[SkillRecord, ...]:
@@ -187,7 +217,7 @@ def build_a2a_agent_card(
 
 
 def build_mcp_server_metadata(
-    *, version: str = __version__
+    *, version: SemVer = __version__
 ) -> McpServerMetadata:
     """Build MCP Registry ``server.json`` style metadata for stdio serving."""
     package = McpPackageMetadata(version=version)
