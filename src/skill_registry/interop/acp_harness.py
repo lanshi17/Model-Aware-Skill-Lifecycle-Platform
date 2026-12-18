@@ -15,8 +15,8 @@ import signal
 import subprocess
 import threading
 import time
-from collections.abc import Mapping, Sequence
-from contextlib import suppress
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -590,6 +590,7 @@ class AcpHarness:
         self._working_directory = working_directory
         self._grader = grader
         self._permission_policy = PermissionPolicy(permission_policy)
+        self._variant: str | None = None
 
     @property
     def harness_id(self) -> str:
@@ -598,6 +599,16 @@ class AcpHarness:
     @property
     def permission_policy(self) -> PermissionPolicy:
         return self._permission_policy
+
+    @contextmanager
+    def variant_scope(self, variant: str) -> Iterator[None]:
+        """Namespace trace refs for one evaluate configuration variant."""
+        previous = self._variant
+        self._variant = variant
+        try:
+            yield
+        finally:
+            self._variant = previous
 
     def run(self, request: HarnessRequest) -> HarnessOutcome:
         if self._grader is None:
@@ -702,14 +713,16 @@ class AcpHarness:
             "usage": state.usage,
             "metadata": dict(request.metadata),
         }
-        trace_ref = "/".join(
+        parts = ["acp", _trace_component(self._harness_id)]
+        if self._variant is not None:
+            parts.append(_trace_component(self._variant))
+        parts.extend(
             (
-                "acp",
-                _trace_component(self._harness_id),
                 _trace_component(request.task_set_id),
                 _trace_component(request.task_id),
             )
         )
+        trace_ref = "/".join(parts)
         return HarnessOutcome(
             success=verdict.success,
             quality=verdict.quality,

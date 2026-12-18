@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -138,14 +139,16 @@ def _run_upgrade_variant(
     plan: UpgradePlan,
     variant: _Variant,
 ) -> tuple[EvaluationRun, ReplayResult, str]:
-    replay_result = replay(
-        harness,
-        plan.task_set,
-        model_id=variant.model_id,
-        instructions=variant.instructions,
-        workdir=None if plan.workdir is None else str(plan.workdir),
-        trace_store=trace_store,
-    )
+    scope = getattr(harness, "variant_scope", None)
+    with _variant_scope(scope, variant.config.value):
+        replay_result = replay(
+            harness,
+            plan.task_set,
+            model_id=variant.model_id,
+            instructions=variant.instructions,
+            workdir=None if plan.workdir is None else str(plan.workdir),
+            trace_store=trace_store,
+        )
     artifact_ref = _upgrade_artifact_ref(plan, variant.config)
     run = EvaluationRun(
         config=variant.config,
@@ -158,6 +161,15 @@ def _run_upgrade_variant(
         artifact_ref=artifact_ref,
     )
     return run, replay_result, artifact_ref
+
+
+@contextmanager
+def _variant_scope(scope: object, variant: str) -> Iterator[None]:
+    if callable(scope):
+        with scope(variant):
+            yield
+        return
+    yield
 
 
 def _case_records_for_variant(

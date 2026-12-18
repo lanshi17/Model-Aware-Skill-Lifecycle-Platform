@@ -166,6 +166,10 @@ def test_acp_harness_normal_run_and_outcome_mapping(tmp_path: Path) -> None:
     assert payload["usage"] == {"input_tokens": 10, "output_tokens": 4}
     assert payload["metadata"] == {"tag": "one"}
 
+    with harness.variant_scope("variant-x"):
+        scoped = harness.run(_request(tmp_path))
+    assert scoped.trace_ref == "acp/fake-acp/variant-x/task-set-1/case-1"
+
     long_harness = AcpHarness(
         _agent_command("long-text"),
         harness_id="..",
@@ -585,8 +589,18 @@ def test_evaluate_acp_full_pipeline_with_records_and_traces(
     assert first["human_interventions"] == 0
     assert first["regression"] is False
     assert first["safety_violation"] is False
-    assert first["trace_ref"] == "acp/fake-acp/medical-qa-v3/c1"
-    trace_file = trace_dir / "acp" / "fake-acp" / "medical-qa-v3" / "c1.json"
+    assert (
+        first["trace_ref"]
+        == "acp/fake-acp/new-model+core-adapter/medical-qa-v3/c1"
+    )
+    trace_file = (
+        trace_dir
+        / "acp"
+        / "fake-acp"
+        / "new-model+core-adapter"
+        / "medical-qa-v3"
+        / "c1.json"
+    )
     trace_payload = json.loads(trace_file.read_text(encoding="utf-8"))
     assert trace_payload["stop_reason"] == "end_turn"
     assert trace_payload["final_text"] == "Hello world"

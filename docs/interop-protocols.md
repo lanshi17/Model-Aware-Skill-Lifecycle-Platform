@@ -194,7 +194,7 @@ uv run skill-registry evaluate ... \
 | `tool_calls` | 不同 `toolCallId` 数量 |
 | `cost_usd` | grader `cost_usd`，否则 trace usage 中的成本字段，否则 `0.0` |
 | `human_interventions` | `0`（被拒绝的权限请求数量记入 trace `permission_denials`；放行次数记入 `permission_allowances`） |
-| `trace_ref` | `acp/<harness_id>/<task_set_id>/<task_id>` |
+| `trace_ref` | 直接 `run`：`acp/<harness_id>/<task_set_id>/<task_id>`；`evaluate` 六配置变体通过 `variant_scope` 插入配置段：`acp/<harness_id>/<config>/<task_set_id>/<task_id>`，确保同一 run 唯一 |
 | `trace_payload` | `{stop_reason, final_text(≤16 KiB), tool_calls:[{name,status}], permission_denials, permission_allowances, usage, metadata}`；仅配置 `--trace-dir` 时落盘 |
 | `error` | 不使用；协议失败统一 `HarnessError` |
 
@@ -308,10 +308,30 @@ uv run ruff check . && uv run mypy src tests
 覆盖：工具契约与路径/大小/软事件失败、MCP 只读/写模式与逐行 JSON-RPC、`resources/*`、
 fake ACP agent 的正常/权限拒绝/会话放行/超时/提前退出/协议错误/evaluate 全链路、
 grader 失败语义、OTel golden 字段/默认脱敏/`--include-payload`/ID 稳定/POST/损坏输入。
-真实 MCP host smoke 已记录于上节；真实 ACP Agent 的 smoke 属于操作员本地验证，
-不使用测试夹具冒充真实模型运行。
+真实 MCP host smoke 已记录于上节。
 
-本会话对真实 ACP Agent（`@agentclientprotocol/claude-agent-acp`）的实测结果：
-`AcpHarness` 成功完成 `initialize` 与 `session/new`，随后 `session/prompt` 收到 Agent 的
-JSON-RPC error `Authentication required` 并中止为 `HarnessError`；当前环境没有 Claude/Codex
-登录凭据，因此无法完成带真实模型的成功 replay（该失败路径按协议正确中止，不产出残缺对比）。
+### 真实 ACP Agent 手工 replay（本会话实测：DSH ACP）
+
+用本机 `dsh-pi` 自带 ACP profile 作为真实 ACP v1 Agent，启动本地 OpenAI-compatible
+mock provider（因环境没有外部模型 API key，模型路由为 `local-mock/mock-model`），
+通过 `AcpHarness` 单任务冒烟与 `evaluate --harness-protocol acp` 六配置全链路均成功：
+
+```bash
+# 真实 ACP Agent 进程（DSH profile acp，附本地 provider patch）
+node "$DSH_INSTALL_DIR/lib/bin.js" --profile acp \
+  --patch "$SMOKE/acp.patch.yml"
+
+# evaluate 六配置，harness-id=dsh-acp，task set=medical-qa-v3，skill=medical-literature
+skill-registry evaluate ... --harness-protocol acp \
+  --harness-command "node $DSH_INSTALL_DIR/lib/bin.js --profile acp --patch $SMOKE/acp.patch.yml" \
+  --harness-id dsh-acp --grader-command "python real_grader.py" \
+  --records-dir "$SMOKE/records" --run-id dsh-acp-real \
+  --trace-dir "$SMOKE/traces"
+```
+
+实测结果：单任务 `AcpHarness.run` 返回 `stop_reason=end_turn`、`final_text=READY`、
+usage `{size:8192, used:12212}`；六配置 `evaluate` 输出 quality/success 全 `1.000`，
+6 个配置各自写入 trace、records 与 `evaluation.meta`，trace_ref 唯一。
+另用 `@agentclientprotocol/claude-agent-acp` 实测 `initialize`/`session/new` 成功，
+`session/prompt` 因无 Claude 登录凭据返回 `Authentication required` 并按协议中止为
+`HarnessError`（失败路径验证通过，未产出残缺对比）。
