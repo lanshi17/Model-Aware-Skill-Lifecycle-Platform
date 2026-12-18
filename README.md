@@ -84,7 +84,7 @@ Claude Code · Codex · OpenCode · AgentScope · 其他兼容 Agent；Agent Ski
 | Layer 2 · FreeHand | **已内置子模块 + 外部接口**：`third_party/microsoft-agentopt/FreeHand`；`FreeHandHarness` 复用 `SubprocessHarness` JSON 协议（需外部 wrapper） |
 | Layer 2 · EnvOpt | **按设计不接入主链路**：源码已作为子模块内置在 `third_party/microsoft-agentopt/EnvOpt` |
 | Layer 3 · Claude / Codex / OpenCode / AgentScope | **已实现技能根管理**：运行态 profile、技能根发现与 symlink 同步；真实执行仍由外部 harness 提供 |
-| Layer 3 · MCP / Tools | **通过外部运行时复用**：仓库不内置 MCP 客户端或工具执行器，只保留 harness 协议边界 |
+| Layer 3 · MCP / Tools | **已实现 MCP server（stdio）**：`skill-registry mcp serve` 暴露只读 tools/resources，写工具需显式 `--enable-propose` / `--enable-optimize` 且只产生 pending candidate；不内置 MCP 客户端或工具执行器，真实执行仍由外部 harness / ACP Agent 提供 |
 | 全自动事件驱动 | **已实现**：`InotifyWatcher` 监听技能库变化，`AutomationEngine` 自动执行同步、审批策略、回填、Agent 链接与可选候选评估 |
 
 ## 实机演示
@@ -110,6 +110,7 @@ Claude Code · Codex · OpenCode · AgentScope · 其他兼容 Agent；Agent Ski
 | 执行与进化 | 外部 harness 回放、六配置模型升级比较、优化器 subprocess 协议、trace payload 持久化；优化结果只写 pending candidate | `evaluate` / `optimize` |
 | 进化编排 | 统一调用 SkillOpt / SkillOpt-Sleep / SkillLens / Resource2Skill / EvalOpt 外部适配器，记录实验、审批与发布 | `evolution optimize` / `analyze` / `generate` / `optimize-evaluator` / `decide` |
 | 事件驱动自动化 | inotify 监听 `~/.agents/skills/`；自动 sync → 审批策略 → 回填中心库 → Agent 链接；支持可选外部候选评估门禁 | `automation run` / `watch` / `install-service` |
+| 通用协议接入 | MCP stdio server（只读 tools + resources，写工具仅产生 pending candidate）；ACP v1 harness 驱动真实 Agent 执行 `evaluate`（强制外部 grader）；事件账本与评估记录导出 OTLP/JSON（默认脱敏、ID 幂等） | `mcp serve` / `evaluate --harness-protocol acp` / `export-otel` |
 | 评估分析 | 评估记录 ingest、隔离与冲突检测、同模型 lift、跨模型 quality/cost/p95、bootstrap、敏感性与报告 | `ingest` / `report` / `compare` |
 
 ## 快速开始

@@ -1,0 +1,220 @@
+# 通用协议接入（MCP / ACP / OTel）
+
+本页说明 SkillRegistry 的三个标准接入层，以及它们与既有内部协议、审批门禁和账本的关系。
+三个接入层均不改变发布门禁：它们只能读、记录信号或产生 pending candidate；
+`approve` / `retire` / `rollback` / `merge` / `split` / `sync --apply` / `agents sync` / `automation` 永远不暴露给 Agent。
+
+| 层 | 标准 | 方向 | 命令 / 模块 |
+| --- | --- | --- | --- |
+| Agent ↔ 平台能力 | **MCP**（pin `2026-07-28` 规范） | 新增 | `skill-registry mcp serve`，`interop/tools.py` + `interop/mcp_server.py` |
+| 平台 ↔ Agent 运行时 | **ACP**（Agent Client Protocol v1） | 新增 | `evaluate --harness-protocol acp`，`interop/acp_harness.py` |
+| 遥测/反馈 | **OpenTelemetry GenAI semconv**（Development，pin `1.46.0` 线） | 新增 | `skill-registry export-otel`，`interop/otel.py` |
+
+资产格式仍以 Agent Skills（`SKILL.md`）为唯一真相源；MCP 不暴露 prompts，不内置 MCP client，
+不监听 HTTP/SSE。A2A Agent Card / MCP Registry `server.json`（原设计 P5）尚未实现，`interop/`
+包为后续只读扩展预留位置。
+
+## MCP server（stdio）
+
+传输只有 stdio，逐行 JSON-RPC 2.0；握手字段、方法名与错误码对齐 pinned `2026-07-28` schema，
+版本常量见 `src/skill_registry/interop/mcp_server.py` 顶部。服务声明 `tools`（`listChanged=false`）
+与 `resources`（`subscribe=false`、`listChanged=false`），不声明 prompts / sampling / elicitation。
+
+### 启动
+
+```bash
+# 默认只读
+uv run skill-registry mcp serve \
+  --skills-root ~/.agents/skills \
+  --repo .skill-registry/repo \
+  --database .skill-registry/registry.db \
+  --experiments-db .skill-registry/experiments.db
+
+# 显式开启提案工具（永远只产生 pending candidate）
+uv run skill-registry mcp serve --enable-propose
+
+# 显式开启优化工具；命令只能在服务启动时固定
+uv run skill-registry mcp serve \
+  --enable-optimize --optimizer-command "python path/to/skillopt-wrapper.py" \
+  --optimizer-timeout 600
+```
+
+`--event-log`、`--shared-ledger` 与 `--skills-root` 遵循现有 `SKILL_REGISTRY_*` 环境变量规则；
+`--optimizer-command` 可重复（依次对应 `skill-opt` 与 `skillopt-sleep`），使用 `shlex.split`
+在启动时解析为 argv，模型输入不能影响命令。stdin 关闭即退出（退出码 0），stdout 不打印 traceback。
+
+### 只读工具（始终注册）
+
+| 工具 | 说明 |
+| --- | --- |
+| `skill_search` | BM25 检索；追加 `skill.search`（`source="mcp"`），data 与 CLI `search --json` 一致 |
+| `skill_read` | 读取 `<skills-root>/<name>/` 内文本文件；追加 `skill.read`（`source="mcp"`） |
+| `skill_list` | 列出 active/retired 技能与 released version |
+| `skill_show` | 返回完整 `SkillRecord` |
+| `skill_usage_report` | 返回 `UsageReport`，支持 `since` / `sort` / `top` / `missing` / `local_only` |
+| `skill_events_summary` | 返回 `EventSummary` |
+| `skill_events_list` | 过滤返回生命周期事件子集，`limit` 1..500 |
+| `skill_discover` | 返回 `DiscoveryReport`（不修改文件） |
+| `skill_audit` | 返回 `{ok, errors, warnings, findings}`，不直接 exit |
+| `skill_agents_status` | 返回各 Agent 根 `AgentRootReport[]` |
+
+所有输入/输出模型在 `interop/tools.py` 中定义，pydantic `extra="forbid"`；`tools/list` 的
+`inputSchema`/`outputSchema` 由模型生成，工具注解包含 `readOnlyHint` / `destructiveHint`。
+
+### 写工具（显式开关）
+
+| 开关 | 工具 | 行为 |
+| --- | --- | --- |
+| `--enable-propose` | `skill_propose_candidate` | 全量 `parse_skill_bundle` 校验后 `import_skill`，只产生 pending candidate（`origin=human`，`proposed_by=mcp:<clientInfo.name>`），记录 `skill.imported`（`source="mcp"`）；校验失败返回 `isError` + findings，不落库 |
+| `--enable-propose` | `skill_pending_list` | 只读列出 skill/workflow 待审候选 |
+| `--enable-optimize` + `--optimizer-command` | `skill_optimize` | 调用启动时固定的 `SubprocessOptimizer` wrapper，写实验账本、pending candidate 与 `optimizer.proposed` 事件；`task_set` 解析后必须落在 `--skills-root` 内 |
+
+审批仍只能通过操作员 CLI（`approve` / `evolution decide`）或既有 automation 策略。
+MCP 提案沿用 `RevisionOrigin.HUMAN`，审计通过 `proposed_by="mcp:<client>"` 与事件 `source="mcp"` 区分。
+
+### 资源面
+
+- `resources/list`：返回 active、已 release 且中心源目录存在 `SKILL.md` 的技能，URI `skill://<name>`，`mimeType="text/markdown"`。
+- `resources/templates/list`：`skill://{name}` 与 `skill://{name}/{path}`。
+- `resources/read`：读取技能目录内 UTF-8 文本文件（单文件 ≤ 256 KiB；拒绝绝对路径、`..`、反斜杠、符号链接逃逸与二进制文件），并追加 `skill.read`（`source="mcp-resource"`）。
+
+读取类工具的事件写入失败只向 stderr 告警，不阻塞读取；`SKILL_REGISTRY_EVENTS=off` 时静默。
+提案/优化类操作的事件写入失败会向上返回错误。MCP 事件沿用 `append_shared_event` 共享账本镜像规则，
+因此 MCP host 读取技能产生的用量信号会被 `usage report` 的 `search_bias` / `search_priority` 统一统计。
+
+### 错误语义
+
+- 非法 JSON → JSON-RPC `-32700`；非法请求 / 参数 → `-32600` / `-32602`；未知方法 → `-32601`；资源不存在或路径非法 → `-32002`。
+- 工具业务错误（`ToolError`）与输入模型校验失败 → `CallToolResult` `isError=true`，JSON-RPC 层仍成功，message/findings 可被模型消费。
+- 工具输出优先 `structuredContent`（`model_dump(mode="json")`），`content[0].text` 是 `summary()` 生成的文本 fallback。
+
+### 官方 SDK 一致性测试
+
+运行时不新增依赖，`mcp` 官方 Python SDK 不在生产依赖或锁定 dev 依赖组中。
+`tests/test_interop_mcp.py` 的官方 client 一致性用例在 SDK 不可用时以 `pytest.importorskip`
+跳过并说明原因；其余 MCP 集成测试直接以逐行 JSON-RPC 驱动真实 `mcp serve` 子进程。
+
+## ACP harness（`evaluate --harness-protocol acp`）
+
+`AcpHarness` 实现既有 `Harness` 协议，通过 stdio JSON-RPC 2.0 驱动真实 ACP v1 Agent 子进程；
+六配置 runner、records、trace、`ingest`/`report`/`compare` 全部复用现有代码。
+
+```bash
+uv run skill-registry evaluate ... \
+  --harness-protocol acp \
+  --harness-command "claude-code-acp" \
+  --grader-command "python grader.py" \
+  --grader-timeout 120 \
+  --acp-permission-policy deny \
+  --harness-id claude-code
+```
+
+- `--harness-protocol {json,acp}` 默认 `json`，默认行为与既有 `SubprocessHarness` 完全一致。
+- `json` 模式下传 `--grader-command` / `--grader-timeout` / `--acp-permission-policy` 直接报参数错误。
+- `acp` 模式缺少 `--grader-command` 拒绝运行（`ExecutionError`）；ACP 本身不定义评分，不默认 0/1。
+- `--harness-id` 默认取 Agent 命令首项。
+
+每次 `run(HarnessRequest)`：
+
+1. 启动 Agent 子进程（独立 session/process group，stderr 有界缓冲，`cwd = request.workdir or working_directory`）。
+2. `initialize`：`clientInfo` 为 `skill-registry/<版本>`，`clientCapabilities` 不声明 `fs/*`、`terminal/*`。
+3. `session/new`：`cwd` + `mcpServers: []`（默认不挂外部 MCP）。
+4. `session/prompt`：若 `instructions` 非空先放一个 text 块，再放 `prompt` text 块；`metadata` 不注入 prompt，只随 trace 记录。
+5. 处理 `session/update` 通知与 Agent 发起的请求：累计最终文本、按 `toolCallId` 去重统计工具调用、捕获 usage；
+   `session/request_permission` 按策略应答（`deny` 默认选择拒绝选项并计数；`allow-session` 选择 allow 选项），
+   不声明能力的 `fs/*` / `terminal/*` 等请求直接返回 JSON-RPC method-not-found（`-32601`）。
+6. 超时、提前退出、非 JSON、JSON-RPC error、非对象 result 等协议失败一律杀进程组并抛 `HarnessError`，中止 replay。
+7. 调用 grader 子进程得到质量与门禁字段。
+8. 返回 `HarnessOutcome`。
+
+### Outcome 映射
+
+| 字段 | 来源 |
+| --- | --- |
+| `success`, `quality`, `regression`, `safety_violation` | grader 输出（`success`/`quality` 必填） |
+| `latency_ms` | 发出 `session/prompt` 到收到响应的墙钟毫秒 |
+| `tool_calls` | 不同 `toolCallId` 数量 |
+| `cost_usd` | grader `cost_usd`，否则 trace usage 中的成本字段，否则 `0.0` |
+| `human_interventions` | `0`（被拒绝的权限请求数量记入 trace `permission_denials`） |
+| `trace_ref` | `acp/<harness_id>/<task_set_id>/<task_id>` |
+| `trace_payload` | `{stop_reason, final_text(≤16 KiB), tool_calls:[{name,status}], permission_denials, usage, metadata}`；仅配置 `--trace-dir` 时落盘 |
+| `error` | 不使用；协议失败统一 `HarnessError` |
+
+### Grader 外部 JSON 协议
+
+stdin（单 JSON 对象）：
+
+```json
+{"request": "<HarnessRequest>", "acp": {"stop_reason": "end_turn", "final_text": "...", "tool_calls": [], "usage": {}, "duration_ms": 123}}
+```
+
+stdout（单 JSON 对象，退出码 0）：
+
+```json
+{"success": true, "quality": 0.9, "regression": false, "safety_violation": false, "cost_usd": 0.02, "reason": "ok"}
+```
+
+非零退出、超时、非 JSON、非对象或字段不合法（`quality` 不在 0..1 等）均抛 `HarnessError`，replay 中止。
+Python 侧契约：`GraderRequest` / `GraderVerdict`。
+
+## OTel 导出（OTLP/JSON）
+
+OTel 只导出，不替代本地账本；OTel GenAI semconv 当前为 Development，本实现 pin 到 `1.46.0` 线，
+并在模块 docstring 与输出 `resource.attributes["skill_registry.semconv_version"]` 标注 `1.46.0`。
+
+```bash
+# 账本事件 -> OTLP/JSON
+uv run skill-registry export-otel --source events \
+  --event-log ~/.agents/skills/.skill-registry.jsonl \
+  --output traces.jsonl [--since 2026-01-01T00:00:00Z] [--include-payload]
+
+# 评估记录 -> OTLP/JSON（可选 --trace-dir 读取 trace_payload 生成 execute_tool 子 span）
+uv run skill-registry export-otel --source evaluation \
+  --records-dir .skill-registry/records --run-id RUN_ID \
+  --output traces.json [--trace-dir .skill-registry/traces] [--include-payload]
+
+# 可选：stdlib urllib POST 到 OTLP/HTTP JSON 接收端
+uv run skill-registry export-otel --source events \
+  --event-log ~/.agents/skills/.skill-registry.jsonl \
+  --output - --otlp-endpoint http://127.0.0.1:4318/v1/traces
+```
+
+- 输出：每个输入项一个 `ExportTraceServiceRequest` JSON 批次。`.json` 后缀写单文件 JSON 数组，其余写 JSONL；
+  `--output -` 写 stdout。
+- 映射：
+  - 评估 case → `invoke_agent <agent>` span（kind CLIENT），属性含 `gen_ai.operation.name=invoke_agent`、
+    `gen_ai.agent.name` / `gen_ai.request.model`（records 无 harness 字段时取 `model_id`）、`skill_registry.task_set.id`、
+    `skill_registry.evaluator.id`、`skill_registry.skill.version`（有则写）、
+    `skill_registry.eval.{success,quality,cost_usd,latency_ms,tool_calls,human_interventions,regression,safety_violation}`；
+    trace_payload 的 `tool_calls` → 子 span `execute_tool <tool>`（`gen_ai.operation.name=execute_tool`、`gen_ai.tool.name`），
+    usage 有则写 `gen_ai.usage.input_tokens` / `output_tokens`。
+  - 账本 `skill.read` → `skill.read` span（不用 gen_ai 操作名），属性含 `skill_registry.event`、`skill.name`、`device`、`source`。
+  - 账本 `skill.search` → `skill.search` span，属性含 query 长度与 SHA-256（默认不导出原文）、hits 数、top hit、`usage_weight`。
+  - 其它生命周期事件 → `skill-registry.lifecycle` span，属性含 `skill_registry.event`、skill、version、reviewer（有则写）。
+- 脱敏默认开启：不导出 prompt / final_text / detail / cwd；`--include-payload` 才写 `skill_registry.detail`
+  （评估 trace payload 写 `skill_registry.final_text`）。账本与 OMP hook 行为不变。
+- ID 幂等：`traceId` / `spanId` 由事件键（含事件时间/device/data）或评估记录 run/case/config 键哈希派生，
+  重复导出同输入产生相同 ID，collector 可按 ID 去重。
+- 失败语义：输入缺失/损坏、输出写入失败、POST 失败均非零退出并打印 stderr；导出是独立后处理，不影响 `evaluate`。
+
+## 安全边界
+
+- MCP 不暴露任何发布/审批/合并/同步动作；写工具最多产生 pending candidate。
+- MCP 优化命令只来自启动参数；`task_set` 必须位于 `--skills-root` 内。
+- 技能文件读取与资源读取限制在 `<skills-root>/<name>/` 内（解析路径 + 根包含校验 + 256 KiB 上限 + UTF-8）。
+- ACP 不声明文件/终端客户端能力；权限默认拒绝，无交互放行；超时/协议错误杀进程组中止 replay。
+- 遥测默认脱敏，账本仍为本地真相源。
+
+## 测试
+
+```bash
+uv run pytest -q tests/test_interop_tools.py tests/test_interop_mcp.py \
+  tests/test_interop_acp.py tests/test_interop_otel.py
+uv run pytest -q tests/test_sample_assets.py   # 默认 json harness 路径回归
+uv run ruff check . && uv run mypy src tests
+```
+
+覆盖：工具契约与路径/大小/软事件失败、MCP 只读/写模式与逐行 JSON-RPC、`resources/*`、
+fake ACP agent 的正常/权限拒绝/会话放行/超时/提前退出/协议错误/evaluate 全链路、
+grader 失败语义、OTel golden 字段/默认脱敏/`--include-payload`/ID 稳定/POST/损坏输入。
+真实 MCP host 与真实 ACP Agent 的 smoke 属于操作员本地验证，不使用测试夹具冒充真实模型运行。

@@ -38,6 +38,7 @@ from skill_registry.cli_extension import (
     add_evolution_commands,
     add_runtime_commands,
 )
+from skill_registry.cli_interop import add_interop_commands
 from skill_registry.discovery import DiscoveryReport, discover_skills
 from skill_registry.domain.errors import LifecycleError
 from skill_registry.domain.evaluation import RunConfig, UpgradeComparison
@@ -83,6 +84,11 @@ from skill_registry.installed import (
     InstalledSkillsError,
     SyncResult,
     sync_installed,
+)
+from skill_registry.interop.acp_harness import (
+    AcpHarness,
+    Grader,
+    PermissionPolicy,
 )
 from skill_registry.library_bootstrap import install_library_bootstrap
 from skill_registry.library_repo import (
@@ -763,6 +769,7 @@ def _emit_search_event(
             hits=hits,
         ),
         skills_root=root,
+        event_log=args.event_log,
         shared_ledger=args.shared_ledger,
     )
 
@@ -2094,6 +2101,56 @@ def _write_evaluation_outputs(
     _emit_evaluation_completed(args, comparison, skill_name, run_id)
 
 
+def _evaluation_harness(
+    args: argparse.Namespace,
+) -> SubprocessHarness | AcpHarness:
+    if args.harness_protocol == "json":
+        if (
+            args.grader_command is not None
+            or args.grader_timeout is not None
+            or args.acp_permission_policy is not None
+        ):
+            raise ExecutionError(
+                "--grader-command, --grader-timeout, and "
+                "--acp-permission-policy require --harness-protocol acp"
+            )
+        return SubprocessHarness(
+            shlex.split(args.harness_command),
+            harness_id=args.harness_id,
+            timeout_seconds=args.timeout,
+            working_directory=args.harness_cwd,
+        )
+    if args.grader_command is None:
+        raise ExecutionError(
+            "--harness-protocol acp requires --grader-command"
+        )
+    grader_timeout = (
+        120.0 if args.grader_timeout is None else args.grader_timeout
+    )
+    if grader_timeout <= 0:
+        raise ExecutionError("--grader-timeout must be positive")
+    try:
+        agent_command = shlex.split(args.harness_command)
+        grader_command = shlex.split(args.grader_command)
+    except ValueError as exc:
+        raise ExecutionError(f"invalid command: {exc}") from exc
+    grader = Grader(
+        grader_command,
+        timeout_seconds=grader_timeout,
+        working_directory=args.harness_cwd,
+    )
+    return AcpHarness(
+        agent_command,
+        harness_id=args.harness_id,
+        timeout_seconds=args.timeout,
+        working_directory=args.harness_cwd,
+        grader=grader,
+        permission_policy=PermissionPolicy(
+            args.acp_permission_policy or "deny"
+        ),
+    )
+
+
 def _evaluate(args: argparse.Namespace) -> int:
     skill = parse_skill_bundle(
         load_skill_directory(args.skill_dir)
@@ -2105,12 +2162,7 @@ def _evaluate(args: argparse.Namespace) -> int:
         args.new_model.read_text(encoding="utf-8")
     )
     workflow = _evaluation_workflow(args)
-    harness = SubprocessHarness(
-        shlex.split(args.harness_command),
-        harness_id=args.harness_id,
-        timeout_seconds=args.timeout,
-        working_directory=args.harness_cwd,
-    )
+    harness = _evaluation_harness(args)
     trace_store = (
         None if args.trace_dir is None else DirectoryTraceStore(args.trace_dir)
     )
@@ -3017,6 +3069,28 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--artifact-prefix", required=True)
     evaluate.add_argument("--harness-command", required=True)
     evaluate.add_argument("--harness-id")
+    evaluate.add_argument(
+        "--harness-protocol",
+        choices=["json", "acp"],
+        default="json",
+        help="harness wire protocol (default: json)",
+    )
+    evaluate.add_argument(
+        "--grader-command",
+        help="ACP mode grader command (required with --harness-protocol acp)",
+    )
+    evaluate.add_argument(
+        "--grader-timeout",
+        type=float,
+        default=None,
+        help="ACP grader timeout in seconds (default: 120)",
+    )
+    evaluate.add_argument(
+        "--acp-permission-policy",
+        choices=["deny", "allow-session"],
+        default=None,
+        help="ACP permission policy (default: deny)",
+    )
     evaluate.add_argument("--harness-cwd", type=Path)
     evaluate.add_argument("--timeout", type=float, default=600)
     evaluate.add_argument("--workflow", type=Path)
@@ -3167,6 +3241,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_agentopt_commands(subparsers)
     add_runtime_commands(subparsers)
     add_automation_commands(subparsers)
+    add_interop_commands(subparsers)
 
     return parser
 
