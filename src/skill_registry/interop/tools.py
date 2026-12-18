@@ -1001,7 +1001,12 @@ def _pending_items(
     for record in records:
         if name is not None and record.name != name:
             continue
+        rejected = {
+            rejection.version for rejection in record.release.rejections
+        }
         for candidate in record.candidates:
+            if candidate.version in rejected:
+                continue
             items.append(
                 SkillPendingItem(
                     name=record.name,

@@ -22,7 +22,13 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from skill_registry import __version__
 from skill_registry.domain.errors import LifecycleError
-from skill_registry.events import EventKind, EventLedger, LifecycleEvent
+from skill_registry.events import (
+    EventKind,
+    EventLedger,
+    LifecycleEvent,
+    default_skills_root,
+    resolve_event_log,
+)
 from skill_registry.execution.records import (
     EVALUATION_META_FILENAME,
     EvaluationCaseRecord,
@@ -49,6 +55,7 @@ class OtelExportRequest(BaseModel):
 
     source: Literal["events", "evaluation"]
     event_log: Path | None = None
+    skills_root: Path | None = None
     records_dir: Path | None = None
     run_id: str | None = None
     trace_dir: Path | None = None
@@ -476,11 +483,19 @@ def evaluation_record_spans(
 
 
 def _resolve_event_log(request: OtelExportRequest) -> Path:
-    if request.event_log is None:
-        raise OtelExportError("--event-log is required for --source events")
-    path = request.event_log.expanduser()
-    if not path.exists():
-        return path
+    explicit = (
+        None if request.event_log is None else request.event_log.expanduser()
+    )
+    skills_root = (
+        default_skills_root()
+        if request.skills_root is None
+        else request.skills_root.expanduser()
+    )
+    path = resolve_event_log(explicit, skills_root=skills_root)
+    if path is None:
+        raise OtelExportError(
+            "event ledger is disabled by SKILL_REGISTRY_EVENTS"
+        )
     return path
 
 

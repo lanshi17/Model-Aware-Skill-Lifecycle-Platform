@@ -2153,6 +2153,10 @@ def _evaluation_harness(
         grader_command = shlex.split(args.grader_command)
     except ValueError as exc:
         raise ExecutionError(f"invalid command: {exc}") from exc
+    if not agent_command or not all(part.strip() for part in agent_command):
+        raise ExecutionError("invalid command: empty harness command")
+    if not grader_command or not all(part.strip() for part in grader_command):
+        raise ExecutionError("invalid command: empty grader command")
     grader = Grader(
         grader_command,
         timeout_seconds=grader_timeout,

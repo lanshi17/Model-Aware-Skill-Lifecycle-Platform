@@ -352,9 +352,28 @@ def test_events_search_edge_attributes_and_direct_counts(tmp_path: Path) -> None
 
 
 def test_events_validation_errors(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     output = tmp_path / "out.jsonl"
+    event_log = _write_event_log(tmp_path)
+    monkeypatch.setenv("SKILL_REGISTRY_EVENTS", str(event_log))
+    default_output = tmp_path / "default-events.jsonl"
+    assert (
+        main(
+            [
+                "export-otel",
+                "--source",
+                "events",
+                "--output",
+                str(default_output),
+            ]
+        )
+        == 0
+    )
+    assert len(default_output.read_text(encoding="utf-8").splitlines()) == 3
+    monkeypatch.setenv("SKILL_REGISTRY_EVENTS", "off")
     assert (
         main(
             [
@@ -367,7 +386,7 @@ def test_events_validation_errors(
         )
         == 1
     )
-    assert "--event-log is required" in capsys.readouterr().err
+    assert "disabled" in capsys.readouterr().err
     assert (
         main(
             [
@@ -375,7 +394,7 @@ def test_events_validation_errors(
                 "--source",
                 "events",
                 "--event-log",
-                str(tmp_path / "events.jsonl"),
+                str(event_log),
                 "--since",
                 "not-a-date",
                 "--output",

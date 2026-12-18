@@ -668,3 +668,18 @@ def test_evaluate_protocol_argument_validation(
         == 1
     )
     assert "invalid command" in capsys.readouterr().err
+    assert (
+        main(
+            [
+                *base,
+                "--harness-protocol",
+                "acp",
+                "--harness-command",
+                harness,
+                "--grader-command",
+                "",
+            ]
+        )
+        == 1
+    )
+    assert "invalid command" in capsys.readouterr().err

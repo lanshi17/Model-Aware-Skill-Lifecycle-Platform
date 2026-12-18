@@ -74,6 +74,7 @@ def _export_otel(args: argparse.Namespace) -> int:
     request = OtelExportRequest(
         source=args.source,
         event_log=args.event_log,
+        skills_root=_skills_root(args),
         records_dir=args.records_dir,
         run_id=args.run_id,
         trace_dir=args.trace_dir,
@@ -199,6 +200,11 @@ def add_interop_commands(subparsers: Any) -> None:
         required=True,
     )
     export.add_argument("--event-log", type=Path)
+    export.add_argument(
+        "--skills-root",
+        type=Path,
+        help="default: $SKILL_REGISTRY_SKILLS_ROOT or ~/.agents/skills",
+    )
     export.add_argument("--records-dir", type=Path)
     export.add_argument("--run-id")
     export.add_argument("--trace-dir", type=Path)

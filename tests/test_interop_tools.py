@@ -712,6 +712,44 @@ def test_required_event_failure_raises_tool_error(tmp_path: Path) -> None:
         )
 
 
+def test_pending_list_excludes_rejected_candidates(tmp_path: Path) -> None:
+    ctx = _seed_skill(tmp_path)
+    ctx.enable_propose = True
+    surface = build_surface(ctx)
+    surface.call(
+        "skill_propose_candidate",
+        {
+            "name": "rejectme",
+            "version": "0.1.0",
+            "files": _bundle_files("rejectme"),
+            "rationale": "will be rejected",
+        },
+    )
+    assert [
+        item.name for item in surface.call("skill_pending_list", {}).root
+    ] == ["rejectme"]
+    assert (
+        main(
+            [
+                "approve",
+                "rejectme",
+                "0.1.0",
+                "--reject",
+                "--reviewer",
+                "tester",
+                "--reason",
+                "not useful",
+                "--repo",
+                str(ctx.repo),
+                "--database",
+                str(ctx.database),
+            ]
+        )
+        == 0
+    )
+    assert surface.call("skill_pending_list", {}).root == ()
+
+
 def test_skill_optimize_skill_and_workflow(tmp_path: Path) -> None:
     ctx = _seed_skill(tmp_path)
     task_set = _task_set(ctx.skills_root)

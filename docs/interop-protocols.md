@@ -238,6 +238,8 @@ uv run skill-registry export-otel --source events \
   --output - --otlp-endpoint http://127.0.0.1:4318/v1/traces
 ```
 
+- `--source events` 的 `--event-log` 可省略，默认按 `SKILL_REGISTRY_EVENTS` 或
+  `--skills-root/.skill-registry.jsonl` 解析；`SKILL_REGISTRY_EVENTS=off` 时非零退出并提示禁用。
 - 输出：每个输入项一个 `ExportTraceServiceRequest` JSON 批次。`.json` 后缀写单文件 JSON 数组，其余写 JSONL；
   `--output -` 写 stdout。
 - 映射：
