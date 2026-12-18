@@ -269,6 +269,7 @@ def test_install_sync_timer_writes_units_without_enabling(tmp_path: Path) -> Non
     assert "ExecStart=/usr/bin/skill-registry events sync --json" in service.read_text(
         encoding="utf-8"
     )
+    assert "TimeoutStartSec=180" in service.read_text(encoding="utf-8")
     assert "OnUnitActiveSec=120s" in timer.read_text(encoding="utf-8")
 
     with pytest.raises(SyncTimerError, match="at least 60"):

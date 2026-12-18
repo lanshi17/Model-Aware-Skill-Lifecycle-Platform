@@ -69,6 +69,7 @@ def render_service(executable: str) -> str:
         "Description=Skill Lifecycle shared ledger sync\n\n"
         "[Service]\n"
         "Type=oneshot\n"
+        "TimeoutStartSec=180\n"
         f"ExecStart={executable} events sync --json\n"
     )
 
