@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping
 from pathlib import Path
@@ -12,6 +13,7 @@ from skill_registry.domain.evaluation import RunConfig
 from skill_registry.domain.types import SemVer
 
 _RUN_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
+EVALUATION_META_FILENAME = "evaluation.meta"
 
 
 class EvaluationCaseRecord(BaseModel):
@@ -54,6 +56,7 @@ def write_case_records(
     records_dir: Path,
     *,
     run_id: str,
+    metadata: Mapping[str, str] | None = None,
 ) -> Path:
     """Write one JSONL file per configuration under ``<records-dir>/<run-id>/``."""
     validate_run_id(run_id)
@@ -66,4 +69,14 @@ def write_case_records(
             for record in records:
                 handle.write(record.model_dump_json())
                 handle.write("\n")
+    if metadata:
+        (run_dir / EVALUATION_META_FILENAME).write_text(
+            json.dumps(
+                dict(metadata),
+                sort_keys=True,
+                allow_nan=False,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
     return run_dir

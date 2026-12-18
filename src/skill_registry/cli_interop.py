@@ -79,6 +79,8 @@ def _export_otel(args: argparse.Namespace) -> int:
         trace_dir=args.trace_dir,
         since=since,
         include_payload=bool(args.include_payload),
+        skill_name=args.skill_name,
+        harness_id=args.harness_id,
         output=args.output,
         otlp_endpoint=args.otlp_endpoint,
     )
@@ -205,6 +207,14 @@ def add_interop_commands(subparsers: Any) -> None:
         help="ISO8601 timestamp or relative duration (30d/12h/5m)",
     )
     export.add_argument("--include-payload", action="store_true")
+    export.add_argument(
+        "--skill-name",
+        help="skill name attribute for evaluation export (overrides metadata)",
+    )
+    export.add_argument(
+        "--harness-id",
+        help="harness id attribute for evaluation export (overrides metadata)",
+    )
     export.add_argument("--output", type=Path, required=True)
     export.add_argument("--otlp-endpoint")
     export.set_defaults(handler=_export_otel)

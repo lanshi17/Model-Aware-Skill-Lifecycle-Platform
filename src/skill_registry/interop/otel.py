@@ -18,12 +18,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from skill_registry import __version__
 from skill_registry.domain.errors import LifecycleError
 from skill_registry.events import EventKind, EventLedger, LifecycleEvent
 from skill_registry.execution.records import (
+    EVALUATION_META_FILENAME,
     EvaluationCaseRecord,
     validate_run_id,
 )
@@ -53,6 +54,8 @@ class OtelExportRequest(BaseModel):
     trace_dir: Path | None = None
     since: datetime | None = None
     include_payload: bool = False
+    skill_name: str | None = Field(default=None, min_length=1)
+    harness_id: str | None = Field(default=None, min_length=1)
     output: Path | None = None
     otlp_endpoint: str | None = None
 
@@ -342,10 +345,13 @@ def _evaluation_attributes(
     payload: Mapping[str, Any] | None,
     *,
     include_payload: bool,
+    skill_name: str | None = None,
+    harness_id: str | None = None,
 ) -> dict[str, Any]:
+    agent_name = _agent_name(record, harness_id)
     attributes: dict[str, Any] = {
         "gen_ai.operation.name": "invoke_agent",
-        "gen_ai.agent.name": record.model_id,
+        "gen_ai.agent.name": agent_name,
         "gen_ai.request.model": record.model_id,
         "skill_registry.task_set.id": record.task_set_id,
         "skill_registry.evaluator.id": record.evaluator_id,
@@ -365,6 +371,8 @@ def _evaluation_attributes(
             record.safety_violation
         ),
     }
+    if skill_name is not None:
+        attributes["skill_registry.skill.name"] = skill_name
     if record.asset_version is not None:
         attributes["skill_registry.skill.version"] = record.asset_version
     if record.workflow_version is not None:
@@ -380,6 +388,19 @@ def _evaluation_attributes(
             if isinstance(final_text, str):
                 attributes["skill_registry.final_text"] = final_text
     return attributes
+
+
+def _agent_name(
+    record: EvaluationCaseRecord, harness_id: str | None
+) -> str:
+    if harness_id is not None:
+        return harness_id
+    trace_ref = record.trace_ref
+    if trace_ref is not None and trace_ref.startswith("acp/"):
+        parts = trace_ref.split("/")
+        if len(parts) >= 3 and parts[1]:
+            return parts[1]
+    return record.model_id
 
 
 def _tool_spans(
@@ -426,6 +447,8 @@ def evaluation_record_spans(
     payload: Mapping[str, Any] | None = None,
     *,
     include_payload: bool = False,
+    skill_name: str | None = None,
+    harness_id: str | None = None,
 ) -> tuple[dict[str, Any], ...]:
     """Build the invoke_agent span and execute_tool child spans."""
     key = _record_key(record)
@@ -437,7 +460,7 @@ def evaluation_record_spans(
         trace_id=trace_id,
         span_id=span_id,
         parent_span_id=None,
-        name=f"invoke_agent {record.model_id}",
+        name=f"invoke_agent {_agent_name(record, harness_id)}",
         kind=_SPAN_KIND_CLIENT,
         start_ns=start_ns,
         end_ns=end_ns,
@@ -445,6 +468,8 @@ def evaluation_record_spans(
             record,
             payload,
             include_payload=include_payload,
+            skill_name=skill_name,
+            harness_id=harness_id,
         ),
     )
     return (parent, *_tool_spans(record, parent, payload))
@@ -494,11 +519,42 @@ def _record_files(request: OtelExportRequest) -> tuple[Path, ...]:
     return tuple(sorted(root.glob("*/*.jsonl")))
 
 
+def _run_metadata(directory: Path) -> Mapping[str, str]:
+    path = directory / EVALUATION_META_FILENAME
+    if not path.is_file():
+        return {}
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise OtelExportError(
+            f"could not read evaluation metadata {path}: {exc}"
+        ) from exc
+    try:
+        payload: Any = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise OtelExportError(
+            f"evaluation metadata {path} is not valid JSON: {exc}"
+        ) from exc
+    if not isinstance(payload, dict):
+        raise OtelExportError(
+            f"evaluation metadata {path} must contain a JSON object"
+        )
+    result: dict[str, str] = {}
+    for key, value in payload.items():
+        if not isinstance(key, str) or not isinstance(value, str):
+            raise OtelExportError(
+                f"evaluation metadata {path} must contain string values"
+            )
+        result[key] = value
+    return result
+
+
 def _read_records(
     request: OtelExportRequest,
-) -> tuple[EvaluationCaseRecord, ...]:
-    records: list[EvaluationCaseRecord] = []
+) -> tuple[tuple[EvaluationCaseRecord, Mapping[str, str]], ...]:
+    records: list[tuple[EvaluationCaseRecord, Mapping[str, str]]] = []
     for path in _record_files(request):
+        metadata = _run_metadata(path.parent)
         try:
             lines = path.read_text(encoding="utf-8").splitlines()
         except OSError as exc:
@@ -511,7 +567,7 @@ def _read_records(
             try:
                 payload: Any = json.loads(line)
                 records.append(
-                    EvaluationCaseRecord.model_validate(payload)
+                    (EvaluationCaseRecord.model_validate(payload), metadata)
                 )
             except (json.JSONDecodeError, ValidationError) as exc:
                 raise OtelExportError(
@@ -521,7 +577,6 @@ def _read_records(
 
 
 def _trace_payload_for(
-    request: OtelExportRequest,
     record: EvaluationCaseRecord,
     store: DirectoryTraceStore | None,
 ) -> Mapping[str, Any] | None:
@@ -558,13 +613,20 @@ def build_batches(
         if request.trace_dir is None
         else DirectoryTraceStore(request.trace_dir)
     )
-    for record in _read_records(request):
+    for record, metadata in _read_records(request):
         source_count += 1
-        payload = _trace_payload_for(request, record, store)
+        trace_store = store
+        if trace_store is None and metadata.get("trace_dir"):
+            trace_store = DirectoryTraceStore(Path(metadata["trace_dir"]))
+        payload = _trace_payload_for(record, trace_store)
+        skill_name = request.skill_name or metadata.get("skill_name")
+        harness_id = request.harness_id or metadata.get("harness_id")
         spans = evaluation_record_spans(
             record,
             payload,
             include_payload=request.include_payload,
+            skill_name=skill_name,
+            harness_id=harness_id,
         )
         batches.append(_batch(spans))
     return batches, source_count

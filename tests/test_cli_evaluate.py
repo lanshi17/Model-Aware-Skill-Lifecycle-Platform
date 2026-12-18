@@ -281,6 +281,11 @@ def test_evaluate_records_dir_writes_complete_jsonl_per_config(
         == 0
     )
     assert "records written:" in capsys.readouterr().out
+    meta_path = records_dir / "run-42" / "evaluation.meta"
+    assert meta_path.is_file()
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    assert meta["skill_name"] == "medical-literature"
+    assert meta["harness_id"]
 
     required = {
         "task_set_id",

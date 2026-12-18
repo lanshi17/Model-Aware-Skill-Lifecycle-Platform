@@ -16,7 +16,11 @@ import pytest
 from skill_registry.cli import main
 from skill_registry.domain.evaluation import RunConfig
 from skill_registry.events import EventKind, EventLedger, create_event
-from skill_registry.execution.records import EvaluationCaseRecord
+from skill_registry.execution.records import (
+    EVALUATION_META_FILENAME,
+    EvaluationCaseRecord,
+    write_case_records,
+)
 from skill_registry.interop.otel import (
     OtelExportError,
     OtelExportRequest,
@@ -557,14 +561,14 @@ def test_evaluation_export_with_trace_payload_and_redaction(
     first_spans = _batch_spans(batches[0])
     assert len(first_spans) == 3
     parent = first_spans[0]
-    assert parent["name"] == "invoke_agent model-x"
+    assert parent["name"] == "invoke_agent fake"
     assert parent["kind"] == 3
     assert parent["startTimeUnixNano"] == "0"
     assert parent["endTimeUnixNano"] == str(25 * 1_000_000)
     assert len(parent["traceId"]) == 32
     attrs = _attr_map(parent)
     assert attrs["gen_ai.operation.name"] == "invoke_agent"
-    assert attrs["gen_ai.agent.name"] == "model-x"
+    assert attrs["gen_ai.agent.name"] == "fake"
     assert attrs["gen_ai.request.model"] == "model-x"
     assert attrs["skill_registry.task_set.id"] == "ts"
     assert attrs["skill_registry.evaluator.id"] == "ev"
@@ -600,6 +604,7 @@ def test_evaluation_export_with_trace_payload_and_redaction(
     second_spans = _batch_spans(batches[1])
     assert len(second_spans) == 1
     assert _attr_map(second_spans[0])["skill_registry.eval.quality"] == 0.5
+    assert _attr_map(second_spans[0])["gen_ai.agent.name"] == "model-x"
 
     second_output = tmp_path / "evaluation-2.json"
     assert (
@@ -621,6 +626,125 @@ def test_evaluation_export_with_trace_payload_and_redaction(
         == 0
     )
     assert second_output.read_text(encoding="utf-8") == text
+
+
+def test_evaluation_export_reads_run_metadata_and_trace_dir(
+    tmp_path: Path,
+) -> None:
+    records_dir = tmp_path / "records"
+    trace_dir = tmp_path / "traces"
+    DirectoryTraceStore(trace_dir).save(
+        "acp/sidecar/ts/c1",
+        {
+            "tool_calls": [{"name": "read_file", "status": "completed"}],
+            "usage": {"input_tokens": 3, "output_tokens": 2},
+        },
+    )
+    record = _record("c1", trace_ref="acp/sidecar/ts/c1").model_copy(
+        update={"run_id": "run-meta"}
+    )
+    run_dir = write_case_records(
+        {RunConfig.NEW_CORE_ADAPTER: (record,)},
+        records_dir,
+        run_id="run-meta",
+        metadata={
+            "skill_name": "medical-literature",
+            "harness_id": "sidecar-harness",
+            "trace_dir": str(trace_dir),
+        },
+    )
+    assert (run_dir / EVALUATION_META_FILENAME).is_file()
+    output = tmp_path / "meta-out.jsonl"
+    assert (
+        main(
+            [
+                "export-otel",
+                "--source",
+                "evaluation",
+                "--records-dir",
+                str(records_dir),
+                "--run-id",
+                "run-meta",
+                "--output",
+                str(output),
+            ]
+        )
+        == 0
+    )
+    spans = _batch_spans(
+        json.loads(output.read_text(encoding="utf-8").splitlines()[0])
+    )
+    assert [span["name"] for span in spans] == [
+        "invoke_agent sidecar-harness",
+        "execute_tool read_file",
+    ]
+    attrs = _attr_map(spans[0])
+    assert attrs["gen_ai.agent.name"] == "sidecar-harness"
+    assert attrs["skill_registry.skill.name"] == "medical-literature"
+    assert attrs["skill_registry.skill.version"] == "1.0.0"
+    assert attrs["gen_ai.usage.input_tokens"] == 3
+    assert attrs["gen_ai.usage.output_tokens"] == 2
+
+
+def test_evaluation_export_cli_overrides_metadata(tmp_path: Path) -> None:
+    records_dir = tmp_path / "records"
+    _write_records(records_dir, [_record("c1")])
+    output = tmp_path / "override.jsonl"
+    assert (
+        main(
+            [
+                "export-otel",
+                "--source",
+                "evaluation",
+                "--records-dir",
+                str(records_dir),
+                "--run-id",
+                "run-1",
+                "--skill-name",
+                "override-skill",
+                "--harness-id",
+                "override-harness",
+                "--output",
+                str(output),
+            ]
+        )
+        == 0
+    )
+    attrs = _attr_map(
+        _batch_spans(
+            json.loads(output.read_text(encoding="utf-8").splitlines()[0])
+        )[0]
+    )
+    assert attrs["gen_ai.agent.name"] == "override-harness"
+    assert attrs["skill_registry.skill.name"] == "override-skill"
+
+
+def test_evaluation_export_rejects_corrupt_metadata(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    records_dir = tmp_path / "records"
+    _write_records(records_dir, [_record("c1")])
+    meta_path = records_dir / "run-1" / EVALUATION_META_FILENAME
+    output = tmp_path / "out.jsonl"
+    for content in ("{not json", "[]", '{"skill_name": 1}'):
+        meta_path.write_text(content, encoding="utf-8")
+        assert (
+            main(
+                [
+                    "export-otel",
+                    "--source",
+                    "evaluation",
+                    "--records-dir",
+                    str(records_dir),
+                    "--run-id",
+                    "run-1",
+                    "--output",
+                    str(output),
+                ]
+            )
+            == 1
+        )
+        assert "metadata" in capsys.readouterr().err
 
 
 def test_evaluation_include_payload_and_discovery_layouts(

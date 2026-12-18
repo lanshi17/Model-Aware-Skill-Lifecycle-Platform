@@ -190,6 +190,7 @@ def test_acp_permission_policies_and_fs_requests(tmp_path: Path) -> None:
     assert denied.trace_payload is not None
     assert "reject-once" in str(denied.trace_payload["final_text"])
     assert denied.trace_payload["permission_denials"] == 1
+    assert denied.trace_payload["permission_allowances"] == 0
     assert denied.human_interventions == 0
 
     allow = AcpHarness(
@@ -203,6 +204,7 @@ def test_acp_permission_policies_and_fs_requests(tmp_path: Path) -> None:
     assert allowed.trace_payload is not None
     assert "allow-once" in str(allowed.trace_payload["final_text"])
     assert allowed.trace_payload["permission_denials"] == 0
+    assert allowed.trace_payload["permission_allowances"] == 1
 
     two = AcpHarness(
         _agent_command("permission-two"),
@@ -213,6 +215,16 @@ def test_acp_permission_policies_and_fs_requests(tmp_path: Path) -> None:
     two_outcome = two.run(_request(tmp_path))
     assert two_outcome.trace_payload is not None
     assert two_outcome.trace_payload["permission_denials"] == 2
+    allow_two = AcpHarness(
+        _agent_command("permission-two"),
+        timeout_seconds=10,
+        grader=_grader(),
+        permission_policy=PermissionPolicy.ALLOW_SESSION,
+    )
+    allow_two_outcome = allow_two.run(_request(tmp_path))
+    assert allow_two_outcome.trace_payload is not None
+    assert allow_two_outcome.trace_payload["permission_denials"] == 0
+    assert allow_two_outcome.trace_payload["permission_allowances"] == 2
 
     cancelled = AcpHarness(
         _agent_command("permission-cancelled"),
@@ -223,6 +235,7 @@ def test_acp_permission_policies_and_fs_requests(tmp_path: Path) -> None:
     assert cancelled_outcome.trace_payload is not None
     assert "cancelled" in str(cancelled_outcome.trace_payload["final_text"])
     assert cancelled_outcome.trace_payload["permission_denials"] == 1
+    assert cancelled_outcome.trace_payload["permission_allowances"] == 0
 
     allow_cancelled = AcpHarness(
         _agent_command("permission-cancelled"),
@@ -236,6 +249,7 @@ def test_acp_permission_policies_and_fs_requests(tmp_path: Path) -> None:
         allow_cancelled_outcome.trace_payload["final_text"]
     )
     assert allow_cancelled_outcome.trace_payload["permission_denials"] == 0
+    assert allow_cancelled_outcome.trace_payload["permission_allowances"] == 0
 
     fs_harness = AcpHarness(
         _agent_command("fs"),
@@ -537,6 +551,16 @@ def test_evaluate_acp_full_pipeline_with_records_and_traces(
     assert "records written:" in stdout
     assert "trace payloads written:" in stdout
     assert "(12)" in stdout
+    meta = json.loads(
+        (
+            records_dir / "acp-run" / "evaluation.meta"
+        ).read_text(encoding="utf-8")
+    )
+    assert meta == {
+        "harness_id": "fake-acp",
+        "skill_name": "medical-literature",
+        "trace_dir": str(trace_dir.resolve()),
+    }
     payload = json.loads(output.read_text(encoding="utf-8"))
     assert set(payload["traces"]) == {
         "old-model+old-skill",

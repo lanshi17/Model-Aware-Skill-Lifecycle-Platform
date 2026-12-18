@@ -178,7 +178,8 @@ uv run skill-registry evaluate ... \
 3. `session/new`：`cwd` + `mcpServers: []`（默认不挂外部 MCP）。
 4. `session/prompt`：若 `instructions` 非空先放一个 text 块，再放 `prompt` text 块；`metadata` 不注入 prompt，只随 trace 记录。
 5. 处理 `session/update` 通知与 Agent 发起的请求：累计最终文本、按 `toolCallId` 去重统计工具调用、捕获 usage；
-   `session/request_permission` 按策略应答（`deny` 默认选择拒绝选项并计数；`allow-session` 选择 allow 选项），
+   `session/request_permission` 按策略应答（`deny` 默认选择拒绝选项并计数；`allow-session` 优先选择
+   `allow_once` 选项并在 trace 记录 `permission_allowances` 计数），
    不声明能力的 `fs/*` / `terminal/*` 等请求直接返回 JSON-RPC method-not-found（`-32601`）。
 6. 超时、提前退出、非 JSON、JSON-RPC error、非对象 result 等协议失败一律杀进程组并抛 `HarnessError`，中止 replay。
 7. 调用 grader 子进程得到质量与门禁字段。
@@ -192,9 +193,9 @@ uv run skill-registry evaluate ... \
 | `latency_ms` | 发出 `session/prompt` 到收到响应的墙钟毫秒 |
 | `tool_calls` | 不同 `toolCallId` 数量 |
 | `cost_usd` | grader `cost_usd`，否则 trace usage 中的成本字段，否则 `0.0` |
-| `human_interventions` | `0`（被拒绝的权限请求数量记入 trace `permission_denials`） |
+| `human_interventions` | `0`（被拒绝的权限请求数量记入 trace `permission_denials`；放行次数记入 `permission_allowances`） |
 | `trace_ref` | `acp/<harness_id>/<task_set_id>/<task_id>` |
-| `trace_payload` | `{stop_reason, final_text(≤16 KiB), tool_calls:[{name,status}], permission_denials, usage, metadata}`；仅配置 `--trace-dir` 时落盘 |
+| `trace_payload` | `{stop_reason, final_text(≤16 KiB), tool_calls:[{name,status}], permission_denials, permission_allowances, usage, metadata}`；仅配置 `--trace-dir` 时落盘 |
 | `error` | 不使用；协议失败统一 `HarnessError` |
 
 ### Grader 外部 JSON 协议
@@ -225,10 +226,11 @@ uv run skill-registry export-otel --source events \
   --event-log ~/.agents/skills/.skill-registry.jsonl \
   --output traces.jsonl [--since 2026-01-01T00:00:00Z] [--include-payload]
 
-# 评估记录 -> OTLP/JSON（可选 --trace-dir 读取 trace_payload 生成 execute_tool 子 span）
+# 评估记录 -> OTLP/JSON（自动读取 run 目录 evaluation.meta；可选覆盖 skill/harness/trace-dir）
 uv run skill-registry export-otel --source evaluation \
   --records-dir .skill-registry/records --run-id RUN_ID \
-  --output traces.json [--trace-dir .skill-registry/traces] [--include-payload]
+  --output traces.json [--skill-name NAME] [--harness-id ID] \
+  [--trace-dir .skill-registry/traces] [--include-payload]
 
 # 可选：stdlib urllib POST 到 OTLP/HTTP JSON 接收端
 uv run skill-registry export-otel --source events \
@@ -240,9 +242,12 @@ uv run skill-registry export-otel --source events \
   `--output -` 写 stdout。
 - 映射：
   - 评估 case → `invoke_agent <agent>` span（kind CLIENT），属性含 `gen_ai.operation.name=invoke_agent`、
-    `gen_ai.agent.name` / `gen_ai.request.model`（records 无 harness 字段时取 `model_id`）、`skill_registry.task_set.id`、
-    `skill_registry.evaluator.id`、`skill_registry.skill.version`（有则写）、
+    `gen_ai.agent.name` / `gen_ai.request.model`、`skill_registry.task_set.id`、`skill_registry.evaluator.id`、
+    `skill_registry.skill.name`（来自 run 目录 sidecar `evaluation.meta` 或 `--skill-name`，缺失时省略）、
+    `skill_registry.skill.version`（有则写）、
     `skill_registry.eval.{success,quality,cost_usd,latency_ms,tool_calls,human_interventions,regression,safety_violation}`；
+    `gen_ai.agent.name` 优先级为 `--harness-id` / sidecar `harness_id` / `acp/<harness_id>/...` trace_ref 推导 /
+    `model_id` 回退；trace payload 的 `trace_dir` 可直接由 sidecar 提供，`--trace-dir` 可覆盖。
     trace_payload 的 `tool_calls` → 子 span `execute_tool <tool>`（`gen_ai.operation.name=execute_tool`、`gen_ai.tool.name`），
     usage 有则写 `gen_ai.usage.input_tokens` / `output_tokens`。
   - 账本 `skill.read` → `skill.read` span（不用 gen_ai 操作名），属性含 `skill_registry.event`、`skill.name`、`device`、`source`。
@@ -253,6 +258,8 @@ uv run skill-registry export-otel --source events \
 - ID 幂等：`traceId` / `spanId` 由事件键（含事件时间/device/data）或评估记录 run/case/config 键哈希派生，
   重复导出同输入产生相同 ID，collector 可按 ID 去重。
 - 失败语义：输入缺失/损坏、输出写入失败、POST 失败均非零退出并打印 stderr；导出是独立后处理，不影响 `evaluate`。
+- `evaluate --records-dir` 会在 run 目录写非 JSONL 的 `evaluation.meta` 元数据 sidecar（`skill_name`、`harness_id`，
+  可选 `trace_dir`），不改变既有 case JSONL 模型与 schema，也不会被 analytics ingest 扫描。
 
 ## 只读发现元数据（P5：A2A Agent Card / MCP `server.json`）
 

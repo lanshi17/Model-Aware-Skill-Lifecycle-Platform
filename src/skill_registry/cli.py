@@ -2039,11 +2039,23 @@ def _write_evaluation_records(
     args: argparse.Namespace,
     result: UpgradeResult,
     run_id: str | None,
+    *,
+    skill_name: str,
+    harness_id: str,
 ) -> None:
     if args.records_dir is None or run_id is None:
         return
+    metadata = {
+        "skill_name": skill_name,
+        "harness_id": harness_id,
+    }
+    if args.trace_dir is not None:
+        metadata["trace_dir"] = str(args.trace_dir.expanduser().resolve())
     run_dir = write_case_records(
-        result.case_records, args.records_dir, run_id=run_id
+        result.case_records,
+        args.records_dir,
+        run_id=run_id,
+        metadata=metadata,
     )
     print(f"records written: {run_dir}")
 
@@ -2092,11 +2104,18 @@ def _write_evaluation_outputs(
     result: UpgradeResult,
     comparison: UpgradeComparison,
     skill_name: str,
+    harness_id: str,
     run_id: str | None,
     trace_store: DirectoryTraceStore | None,
 ) -> None:
     _write_evaluation_payload(args, result, comparison)
-    _write_evaluation_records(args, result, run_id)
+    _write_evaluation_records(
+        args,
+        result,
+        run_id,
+        skill_name=skill_name,
+        harness_id=harness_id,
+    )
     _print_evaluation_traces(result, trace_store)
     _emit_evaluation_completed(args, comparison, skill_name, run_id)
 
@@ -2183,6 +2202,7 @@ def _evaluate(args: argparse.Namespace) -> int:
         result=result,
         comparison=comparison,
         skill_name=skill.name,
+        harness_id=harness.harness_id,
         run_id=run_id,
         trace_store=trace_store,
     )

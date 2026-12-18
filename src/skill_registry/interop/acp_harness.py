@@ -185,6 +185,7 @@ class _AcpState:
     tool_calls: dict[str, dict[str, str]]
     usage: dict[str, Any]
     permission_denials: int = 0
+    permission_allowances: int = 0
 
 
 class _AgentProcess:
@@ -495,6 +496,7 @@ class _AcpSession:
         selected = _select_option(entries, allow=True)
         if selected is None:
             return {"outcome": {"outcome": "cancelled"}}
+        self.state.permission_allowances += 1
         return {
             "outcome": {
                 "outcome": "selected",
@@ -696,6 +698,7 @@ class AcpHarness:
                 for item in tool_calls
             ],
             "permission_denials": state.permission_denials,
+            "permission_allowances": state.permission_allowances,
             "usage": state.usage,
             "metadata": dict(request.metadata),
         }
