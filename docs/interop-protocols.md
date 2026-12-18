@@ -109,6 +109,23 @@ MCP 提案沿用 `RevisionOrigin.HUMAN`，审计通过 `proposed_by="mcp:<client
 `tests/test_interop_mcp.py` 的官方 client 一致性用例在 SDK 不可用时以 `pytest.importorskip`
 跳过并说明原因；其余 MCP 集成测试直接以逐行 JSON-RPC 驱动真实 `mcp serve` 子进程。
 
+本会话另在隔离临时 venv 安装 `mcp==2.3.0` 做了真实客户端验证：
+
+- `mode="2026-07-28"` 与现代生命周期：`server/discover`、`tools/list`（10 tools）、
+  `resources/list`、`resources/templates/list`、`tools/call(skill_search/skill_read)`、
+  `resources/read` 全部成功；事件账本产生 `skill.search`/`skill.read`（`source="mcp"`）与
+  `skill.read`（`source="mcp-resource"`）。
+- `mode="legacy"` 与 `initialize` 握手（协商为 `2025-11-25`）：同一组调用全部成功；
+  测试中据此修正了 legacy SDK 对 `Tool.outputSchema` 必须为 object 的约束——非 object 的
+  RootModel 输出 schema 省略 `outputSchema`，仍返回 `structuredContent`。
+- 打开 `--enable-propose --enable-optimize` 后，官方客户端成功执行 `skill_propose_candidate`
+  （pending candidate，`proposed_by="mcp:<clientInfo>"`）、`skill_optimize`（实验账本 +
+  pending candidate + `optimizer.proposed`）与 `skill_pending_list`，当前 release 指针保持不变。
+
+官方客户端调用后运行 `export-otel --source events --otlp-endpoint http://127.0.0.1:<port>/v1/traces`：
+3 个事件批次全部 POST 成功、本地输出与收到的批次一致、默认不含 `skill_registry.detail`、
+重复导出 ID 完全稳定。
+
 ### 真实 MCP host 手工 smoke（本会话实测）
 
 在隔离的临时 `HOME` / project 目录中用 Claude Code `2.1.352` 配置项目级 server 并运行健康检查：
@@ -280,3 +297,8 @@ fake ACP agent 的正常/权限拒绝/会话放行/超时/提前退出/协议错
 grader 失败语义、OTel golden 字段/默认脱敏/`--include-payload`/ID 稳定/POST/损坏输入。
 真实 MCP host smoke 已记录于上节；真实 ACP Agent 的 smoke 属于操作员本地验证，
 不使用测试夹具冒充真实模型运行。
+
+本会话对真实 ACP Agent（`@agentclientprotocol/claude-agent-acp`）的实测结果：
+`AcpHarness` 成功完成 `initialize` 与 `session/new`，随后 `session/prompt` 收到 Agent 的
+JSON-RPC error `Authentication required` 并中止为 `HarnessError`；当前环境没有 Claude/Codex
+登录凭据，因此无法完成带真实模型的成功 replay（该失败路径按协议正确中止，不产出残缺对比）。

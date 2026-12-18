@@ -125,6 +125,9 @@ def test_mcp_initialize_tools_and_calls(tmp_path: Path) -> None:
     }
     assert "inputSchema" in by_name["skill_search"]
     assert "outputSchema" in by_name["skill_search"]
+    # Legacy SDKs require Tool.outputSchema to be object-typed; list/root
+    # schemas that are not objects must omit it to stay dual-era compatible.
+    assert "outputSchema" not in by_name["skill_list"]
 
     search = _call(
         server,

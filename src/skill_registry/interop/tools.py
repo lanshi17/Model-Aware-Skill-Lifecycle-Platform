@@ -1172,13 +1172,16 @@ class ToolDefinition:
         }
 
     def mcp_definition(self) -> dict[str, Any]:
-        return {
+        definition: dict[str, Any] = {
             "name": self.name,
             "description": self.description,
             "inputSchema": self.input_schema(),
-            "outputSchema": self.output_model.model_json_schema(),
             "annotations": self.annotations(),
         }
+        output_schema = self.output_model.model_json_schema()
+        if output_schema.get("type") == "object":
+            definition["outputSchema"] = output_schema
+        return definition
 
 
 def _tool(
