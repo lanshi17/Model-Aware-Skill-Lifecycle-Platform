@@ -4,11 +4,18 @@ from __future__ import annotations
 
 import argparse
 import shlex
+import sys
 from pathlib import Path
 from typing import Any
 
 from skill_registry.domain.errors import LifecycleError
 from skill_registry.events import default_skills_root, parse_since
+from skill_registry.interop.agent_card import (
+    agent_card_json,
+    build_a2a_agent_card,
+    build_mcp_server_metadata,
+    server_metadata_json,
+)
 from skill_registry.interop.mcp_server import serve_stdio
 from skill_registry.interop.otel import OtelExportRequest, export_otel
 from skill_registry.interop.tools import ToolContext, build_surface
@@ -79,6 +86,31 @@ def _export_otel(args: argparse.Namespace) -> int:
     return 0
 
 
+def _write_metadata(text: str, output: Path | None) -> int:
+    if output is None or str(output) == "-":
+        sys.stdout.write(text)
+        sys.stdout.flush()
+        return 0
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(text, encoding="utf-8")
+    print(f"written: {output}")
+    return 0
+
+
+def _mcp_agent_card(args: argparse.Namespace) -> int:
+    card = build_a2a_agent_card(
+        skills_root=args.skills_root,
+        database=args.database,
+        url=args.url,
+    )
+    return _write_metadata(agent_card_json(card), args.output)
+
+
+def _mcp_server_json(args: argparse.Namespace) -> int:
+    metadata = build_mcp_server_metadata()
+    return _write_metadata(server_metadata_json(metadata), args.output)
+
+
 def add_interop_commands(subparsers: Any) -> None:
     parser = subparsers.add_parser(
         "mcp",
@@ -132,6 +164,28 @@ def add_interop_commands(subparsers: Any) -> None:
     )
     serve.add_argument("--optimizer-timeout", type=float, default=600.0)
     serve.set_defaults(handler=_mcp_serve)
+
+    agent_card = sub.add_parser(
+        "agent-card",
+        help="export a read-only A2A Agent Card from active released skills",
+    )
+    agent_card.add_argument(
+        "--skills-root",
+        type=Path,
+        help="default: $SKILL_REGISTRY_SKILLS_ROOT or ~/.agents/skills",
+    )
+    agent_card.add_argument("--database", type=Path, default=_DEFAULT_DATABASE)
+    agent_card.add_argument("--url", default="local://skill-registry")
+    agent_card.add_argument("--output", type=Path)
+    agent_card.set_defaults(handler=_mcp_agent_card)
+
+    server_json = sub.add_parser(
+        "server-json",
+        aliases=["server.json"],
+        help="export MCP Registry style server.json metadata",
+    )
+    server_json.add_argument("--output", type=Path)
+    server_json.set_defaults(handler=_mcp_server_json)
 
     export = subparsers.add_parser(
         "export-otel",

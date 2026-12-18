@@ -9,16 +9,29 @@
 | Agent ↔ 平台能力 | **MCP**（pin `2026-07-28` 规范） | 新增 | `skill-registry mcp serve`，`interop/tools.py` + `interop/mcp_server.py` |
 | 平台 ↔ Agent 运行时 | **ACP**（Agent Client Protocol v1） | 新增 | `evaluate --harness-protocol acp`，`interop/acp_harness.py` |
 | 遥测/反馈 | **OpenTelemetry GenAI semconv**（Development，pin `1.46.0` 线） | 新增 | `skill-registry export-otel`，`interop/otel.py` |
+| 只读发现元数据（P5） | **A2A v1.0 Agent Card** / **MCP Registry `server.json`** | 新增（只读） | `skill-registry mcp agent-card` / `mcp server-json`，`interop/agent_card.py` |
 
 资产格式仍以 Agent Skills（`SKILL.md`）为唯一真相源；MCP 不暴露 prompts，不内置 MCP client，
-不监听 HTTP/SSE。A2A Agent Card / MCP Registry `server.json`（原设计 P5）尚未实现，`interop/`
-包为后续只读扩展预留位置。
+不监听 HTTP/SSE。A2A Agent Card / MCP Registry `server.json` 作为只读发现元数据实现，
+仍不提供 A2A 任务端点、远程审批或任何发布入口。
 
 ## MCP server（stdio）
 
 传输只有 stdio，逐行 JSON-RPC 2.0；握手字段、方法名与错误码对齐 pinned `2026-07-28` schema，
 版本常量见 `src/skill_registry/interop/mcp_server.py` 顶部。服务声明 `tools`（`listChanged=false`）
 与 `resources`（`subscribe=false`、`listChanged=false`），不声明 prompts / sampling / elicitation。
+
+同时支持双 era：
+
+- **现代生命周期（`2026-07-28`）**：实现 `server/discover`（返回 `supportedVersions`、`capabilities`、
+  `instructions`、`ttlMs`、`cacheScope` 与 `_meta["io.modelcontextprotocol/serverInfo"]`），校验每个请求的
+  `params._meta`（`io.modelcontextprotocol/protocolVersion`、`clientCapabilities` 必填，`clientInfo` 可选）；
+  缺少必填字段返回 `-32602`，不支持的现代版本返回 `-32022` + `data={supported, requested}`。
+  所有结果带 `resultType="complete"` 与 serverInfo `_meta`；列表/读取结果带 `ttlMs=0`、`cacheScope="private"`。
+  `clientInfo` 仅作用于当前请求（`proposed_by="mcp:<clientInfo.name>"`），不跨请求泄漏。
+- **兼容旧握手**：`initialize` 按请求的 `protocolVersion` 协商，已知兼容版本
+  （`2026-07-28`、`2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`）原样返回，
+  未提供或未知版本回退到 pinned `2026-07-28`。
 
 ### 启动
 
@@ -84,7 +97,9 @@ MCP 提案沿用 `RevisionOrigin.HUMAN`，审计通过 `proposed_by="mcp:<client
 
 ### 错误语义
 
-- 非法 JSON → JSON-RPC `-32700`；非法请求 / 参数 → `-32600` / `-32602`；未知方法 → `-32601`；资源不存在或路径非法 → `-32002`。
+- 非法 JSON → JSON-RPC `-32700`；非法请求 / 参数 → `-32600` / `-32602`；未知方法 → `-32601`；
+  资源不存在、路径非法或工具参数校验失败 → `-32602`（pinned `2026-07-28` 已移除旧 `-32002`）；
+  不支持的现代协议版本 → `-32022`。
 - 工具业务错误（`ToolError`）与输入模型校验失败 → `CallToolResult` `isError=true`，JSON-RPC 层仍成功，message/findings 可被模型消费。
 - 工具输出优先 `structuredContent`（`model_dump(mode="json")`），`content[0].text` 是 `summary()` 生成的文本 fallback。
 
@@ -93,6 +108,27 @@ MCP 提案沿用 `RevisionOrigin.HUMAN`，审计通过 `proposed_by="mcp:<client
 运行时不新增依赖，`mcp` 官方 Python SDK 不在生产依赖或锁定 dev 依赖组中。
 `tests/test_interop_mcp.py` 的官方 client 一致性用例在 SDK 不可用时以 `pytest.importorskip`
 跳过并说明原因；其余 MCP 集成测试直接以逐行 JSON-RPC 驱动真实 `mcp serve` 子进程。
+
+### 真实 MCP host 手工 smoke（本会话实测）
+
+在隔离的临时 `HOME` / project 目录中用 Claude Code `2.1.352` 配置项目级 server 并运行健康检查：
+
+```bash
+HOME="$SMOKE/home" claude mcp add --scope project skill-registry \
+  -e "PYTHONPATH=$REPO/src" -- "$REPO/.venv/bin/python" \
+  -c "from skill_registry.cli import main; raise SystemExit(main())" \
+  mcp serve --skills-root "$SMOKE/skills" --repo "$SMOKE/repo" \
+  --database "$SMOKE/registry.db" --experiments-db "$SMOKE/experiments.db" \
+  --event-log "$SMOKE/events.jsonl"
+HOME="$SMOKE/home" claude mcp list
+```
+
+输出（节选，已通过 `server/discover` 现代发现与 `initialize` 兼容协商）：
+
+```text
+Checking MCP server health…
+skill-registry: ... mcp serve --skills-root ... --repo ... - ✔ Connected
+```
 
 ## ACP harness（`evaluate --harness-protocol acp`）
 
@@ -197,6 +233,30 @@ uv run skill-registry export-otel --source events \
   重复导出同输入产生相同 ID，collector 可按 ID 去重。
 - 失败语义：输入缺失/损坏、输出写入失败、POST 失败均非零退出并打印 stderr；导出是独立后处理，不影响 `evaluate`。
 
+## 只读发现元数据（P5：A2A Agent Card / MCP `server.json`）
+
+`interop/agent_card.py` 提供只读发现导出；不包含 A2A 任务服务端、远程审批或任何注册表写操作。
+
+```bash
+# A2A v1.0 Agent Card：列出 active、已 release 且中心源目录存在 SKILL.md 的技能
+uv run skill-registry mcp agent-card \
+  --skills-root ~/.agents/skills \
+  --database .skill-registry/registry.db \
+  --url local://skill-registry \
+  --output agent-card.json
+
+# MCP Registry 风格的 server.json 元数据参考（stdio transport）
+uv run skill-registry mcp server-json --output server.json
+```
+
+- `A2AAgentCard`：`protocolVersion="1.0"`、`capabilities` 全部为 `false`（无 streaming / push / state history）、
+  `defaultInputModes` / `defaultOutputModes` 为 `["text/plain"]`，`url` 默认 `local://skill-registry` 仅作本地标识；
+  `skills[]` 按 `id` 排序，字段为 `id` / `name` / `description` / `tags` / `examples`。
+- `McpServerMetadata`：`schemaVersion="2025-09-29"`（MCP Registry 参考格式）、`name="io.github.lanshi17/skill-registry"`、
+  `version` 与包版本一致、`packages[0]` 为 `{registryType:"pypi", identifier:"skill-registry", version, transport:{type:"stdio"}}`。
+- 只读语义：缺失 registry/技能目录时返回空 `skills` 且不创建数据库；损坏 registry 以错误退出并写 stderr；
+  `--output -` 或省略 `--output` 写 stdout，其余写文件并打印 `written: <path>`。
+
 ## 安全边界
 
 - MCP 不暴露任何发布/审批/合并/同步动作；写工具最多产生 pending candidate。
@@ -204,12 +264,13 @@ uv run skill-registry export-otel --source events \
 - 技能文件读取与资源读取限制在 `<skills-root>/<name>/` 内（解析路径 + 根包含校验 + 256 KiB 上限 + UTF-8）。
 - ACP 不声明文件/终端客户端能力；权限默认拒绝，无交互放行；超时/协议错误杀进程组中止 replay。
 - 遥测默认脱敏，账本仍为本地真相源。
+- P5 元数据仅只读导出，不提供 A2A 任务端点、远程审批或发布路径。
 
 ## 测试
 
 ```bash
 uv run pytest -q tests/test_interop_tools.py tests/test_interop_mcp.py \
-  tests/test_interop_acp.py tests/test_interop_otel.py
+  tests/test_interop_acp.py tests/test_interop_otel.py tests/test_interop_agent_card.py
 uv run pytest -q tests/test_sample_assets.py   # 默认 json harness 路径回归
 uv run ruff check . && uv run mypy src tests
 ```
@@ -217,4 +278,5 @@ uv run ruff check . && uv run mypy src tests
 覆盖：工具契约与路径/大小/软事件失败、MCP 只读/写模式与逐行 JSON-RPC、`resources/*`、
 fake ACP agent 的正常/权限拒绝/会话放行/超时/提前退出/协议错误/evaluate 全链路、
 grader 失败语义、OTel golden 字段/默认脱敏/`--include-payload`/ID 稳定/POST/损坏输入。
-真实 MCP host 与真实 ACP Agent 的 smoke 属于操作员本地验证，不使用测试夹具冒充真实模型运行。
+真实 MCP host smoke 已记录于上节；真实 ACP Agent 的 smoke 属于操作员本地验证，
+不使用测试夹具冒充真实模型运行。

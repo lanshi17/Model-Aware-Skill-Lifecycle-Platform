@@ -166,6 +166,26 @@ def test_mcp_initialize_tools_and_calls(tmp_path: Path) -> None:
     )
     assert blank_client is not None
     assert ctx.client_name == "test-client"
+    negotiated = _call(
+        server,
+        _request(
+            13,
+            "initialize",
+            {"protocolVersion": "2025-06-18", "clientInfo": {"name": "legacy"}},
+        ),
+    )
+    assert negotiated is not None
+    assert negotiated["result"]["protocolVersion"] == "2025-06-18"
+    unknown_version = _call(
+        server,
+        _request(
+            14,
+            "initialize",
+            {"protocolVersion": "1999-01-01"},
+        ),
+    )
+    assert unknown_version is not None
+    assert unknown_version["result"]["protocolVersion"] == MCP_PROTOCOL_VERSION
 
 
 def test_mcp_enabled_write_tools_and_errors(tmp_path: Path) -> None:
@@ -217,6 +237,57 @@ def test_mcp_enabled_write_tools_and_errors(tmp_path: Path) -> None:
     )
     assert pending is not None
     assert pending["result"]["structuredContent"][0]["name"] == "beta"
+
+    modern = _call(
+        server,
+        _request(
+            "modern-propose",
+            "tools/call",
+            {
+                "name": "skill_propose_candidate",
+                "arguments": {
+                    "name": "modern",
+                    "version": "0.1.0",
+                    "files": {
+                        "SKILL.md": (
+                            "---\n"
+                            "name: modern\n"
+                            "description: modern skill.\n"
+                            "---\n"
+                            "# Modern\n"
+                        )
+                    },
+                    "rationale": "modern meta",
+                },
+                "_meta": {
+                    "io.modelcontextprotocol/protocolVersion": (
+                        MCP_PROTOCOL_VERSION
+                    ),
+                    "io.modelcontextprotocol/clientInfo": {
+                        "name": "modern-client",
+                        "version": "1.0",
+                    },
+                    "io.modelcontextprotocol/clientCapabilities": {},
+                },
+            },
+        ),
+    )
+    assert modern is not None
+    assert modern["result"]["isError"] is False
+    modern_pending = _call(
+        server,
+        _request(
+            4,
+            "tools/call",
+            {"name": "skill_pending_list", "arguments": {"name": "modern"}},
+        ),
+    )
+    assert modern_pending is not None
+    assert (
+        modern_pending["result"]["structuredContent"][0]["proposed_by"]
+        == "mcp:modern-client"
+    )
+    assert ctx.client_name is None
 
     invalid = _call(
         server,
@@ -298,7 +369,7 @@ def test_mcp_resources_and_rpc_errors(
         _request(4, "resources/read", {"uri": "skill://missing"}),
     )
     assert bad_read is not None
-    assert bad_read["error"]["code"] == -32002
+    assert bad_read["error"]["code"] == -32602
     missing_uri = _call(server, _request(5, "resources/read", {}))
     assert missing_uri is not None
     assert missing_uri["error"]["code"] == -32602
@@ -320,7 +391,12 @@ def test_mcp_resources_and_rpc_errors(
         is None
     )
     ping = _call(server, _request("p", "ping"))
-    assert ping is not None and ping["result"] == {}
+    assert ping is not None
+    assert ping["result"]["resultType"] == "complete"
+    assert ping["result"]["_meta"]["io.modelcontextprotocol/serverInfo"] == {
+        "name": "skill-registry",
+        "version": "0.1.0",
+    }
     unknown_notification = _call(
         server,
         {"jsonrpc": "2.0", "method": "nope"},
@@ -408,7 +484,119 @@ def test_mcp_tool_output_with_summary_field_and_resource_failure(
 
     broken = McpServer(_BrokenSurface(ctx))  # type: ignore[arg-type]
     listed = _call(broken, _request(2, "resources/list"))
-    assert listed is not None and listed["error"]["code"] == -32002
+    assert listed is not None and listed["error"]["code"] == -32602
+
+
+def test_mcp_modern_discover_and_per_request_meta(tmp_path: Path) -> None:
+    ctx = _seed(tmp_path)
+    server = McpServer(build_surface(ctx))
+    meta = {
+        "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION,
+        "io.modelcontextprotocol/clientInfo": {
+            "name": "modern-client",
+            "version": "1.0",
+        },
+        "io.modelcontextprotocol/clientCapabilities": {},
+    }
+    discover = _call(
+        server,
+        _request("d1", "server/discover", {"_meta": meta}),
+    )
+    assert discover is not None
+    result = discover["result"]
+    assert result["resultType"] == "complete"
+    assert result["supportedVersions"] == [MCP_PROTOCOL_VERSION]
+    assert result["capabilities"]["tools"] == {"listChanged": False}
+    assert result["ttlMs"] == 0
+    assert result["cacheScope"] == "private"
+    assert result["_meta"]["io.modelcontextprotocol/serverInfo"] == {
+        "name": "skill-registry",
+        "version": "0.1.0",
+    }
+    assert "instructions" in result
+    assert ctx.client_name is None
+
+    listed = _call(
+        server,
+        _request("d2", "tools/list", {"_meta": meta}),
+    )
+    assert listed is not None
+    assert listed["result"]["resultType"] == "complete"
+    assert listed["result"]["ttlMs"] == 0
+    assert listed["result"]["cacheScope"] == "private"
+    resources = _call(
+        server,
+        _request("d3", "resources/list", {"_meta": meta}),
+    )
+    assert resources is not None
+    assert resources["result"]["ttlMs"] == 0
+    templates = _call(
+        server,
+        _request("d4", "resources/templates/list", {"_meta": meta}),
+    )
+    assert templates is not None
+    assert templates["result"]["cacheScope"] == "private"
+    read = _call(
+        server,
+        _request(
+            "d5",
+            "resources/read",
+            {"uri": "skill://alpha", "_meta": meta},
+        ),
+    )
+    assert read is not None
+    assert read["result"]["ttlMs"] == 0
+    assert read["result"]["cacheScope"] == "private"
+
+    missing_caps = _call(
+        server,
+        _request(
+            "bad-1",
+            "tools/list",
+            {
+                "_meta": {
+                    "io.modelcontextprotocol/protocolVersion": (
+                        MCP_PROTOCOL_VERSION
+                    )
+                }
+            },
+        ),
+    )
+    assert missing_caps is not None
+    assert missing_caps["error"]["code"] == -32602
+    missing_version = _call(
+        server,
+        _request(
+            "bad-2",
+            "tools/list",
+            {
+                "_meta": {
+                    "io.modelcontextprotocol/clientCapabilities": {}
+                }
+            },
+        ),
+    )
+    assert missing_version is not None
+    assert missing_version["error"]["code"] == -32602
+    unsupported = _call(
+        server,
+        _request(
+            "bad-3",
+            "tools/list",
+            {
+                "_meta": {
+                    "io.modelcontextprotocol/protocolVersion": "2025-11-25",
+                    "io.modelcontextprotocol/clientCapabilities": {},
+                }
+            },
+        ),
+    )
+    assert unsupported is not None
+    assert unsupported["error"]["code"] == -32022
+    assert unsupported["error"]["data"] == {
+        "supported": [MCP_PROTOCOL_VERSION],
+        "requested": "2025-11-25",
+    }
 
 
 def test_mcp_serve_stream_and_stdin_close(tmp_path: Path) -> None:

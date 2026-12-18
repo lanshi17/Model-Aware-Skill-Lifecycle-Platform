@@ -20,13 +20,30 @@ from skill_registry.interop.tools import ToolError, ToolSurface
 
 MCP_PROTOCOL_VERSION = "2026-07-28"
 SERVER_NAME = "skill-registry"
+_SUPPORTED_PROTOCOL_VERSIONS = (
+    MCP_PROTOCOL_VERSION,
+    "2025-11-25",
+    "2025-06-18",
+    "2025-03-26",
+    "2024-11-05",
+)
 
 _PARSE_ERROR = -32700
 _INVALID_REQUEST = -32600
 _METHOD_NOT_FOUND = -32601
 _INVALID_PARAMS = -32602
 _INTERNAL_ERROR = -32603
-_RESOURCE_NOT_FOUND = -32002
+_UNSUPPORTED_PROTOCOL_VERSION = -32022
+
+_SERVER_INFO_KEY = "io.modelcontextprotocol/serverInfo"
+_PROTOCOL_VERSION_KEY = "io.modelcontextprotocol/protocolVersion"
+_CLIENT_INFO_KEY = "io.modelcontextprotocol/clientInfo"
+_CLIENT_CAPABILITIES_KEY = "io.modelcontextprotocol/clientCapabilities"
+_MODERN_META_KEYS = (
+    _PROTOCOL_VERSION_KEY,
+    _CLIENT_INFO_KEY,
+    _CLIENT_CAPABILITIES_KEY,
+)
 
 
 class McpServer:
@@ -60,7 +77,23 @@ class McpServer:
             if is_notification:
                 return None
             return _error(request_id, _INVALID_PARAMS, "params must be an object")
-        response = self._dispatch(method, params, request_id, is_notification)
+        modern = _is_modern_request(params)
+        if modern:
+            invalid = _validate_modern_meta(params, request_id)
+            if invalid is not None:
+                return invalid
+            previous = self._surface.ctx.client_name
+            self._surface.ctx.client_name = _modern_client_name(params)
+            try:
+                response = self._dispatch(
+                    method, params, request_id, is_notification
+                )
+            finally:
+                self._surface.ctx.client_name = previous
+        else:
+            response = self._dispatch(
+                method, params, request_id, is_notification
+            )
         if is_notification:
             return None
         if response is None:
@@ -78,6 +111,8 @@ class McpServer:
         request_id: Any,
         is_notification: bool,
     ) -> dict[str, Any] | None:
+        if method == "server/discover":
+            return self._discover(request_id)
         if method == "initialize":
             return self._initialize(params, request_id)
         if method == "notifications/initialized":
@@ -96,7 +131,9 @@ class McpServer:
                 {
                     "resourceTemplates": list(
                         self._surface.resource_templates()
-                    )
+                    ),
+                    "ttlMs": 0,
+                    "cacheScope": "private",
                 },
             )
         if method == "resources/read":
@@ -104,6 +141,28 @@ class McpServer:
         if is_notification:
             return None
         return None
+
+    def _discover(self, request_id: Any) -> dict[str, Any]:
+        return _result(
+            request_id,
+            {
+                "resultType": "complete",
+                "supportedVersions": [MCP_PROTOCOL_VERSION],
+                "capabilities": self.capabilities(),
+                "instructions": (
+                    "Read installed Agent Skills, search them, and read "
+                    "their files through SkillRegistry's read-only tools."
+                ),
+                "_meta": {
+                    _SERVER_INFO_KEY: {
+                        "name": SERVER_NAME,
+                        "version": __version__,
+                    }
+                },
+                "ttlMs": 0,
+                "cacheScope": "private",
+            },
+        )
 
     def _initialize(
         self, params: dict[str, Any], request_id: Any
@@ -116,7 +175,7 @@ class McpServer:
         return _result(
             request_id,
             {
-                "protocolVersion": MCP_PROTOCOL_VERSION,
+                "protocolVersion": _negotiated_protocol_version(params),
                 "capabilities": self.capabilities(),
                 "serverInfo": {
                     "name": SERVER_NAME,
@@ -130,7 +189,9 @@ class McpServer:
             "tools": [
                 definition.mcp_definition()
                 for definition in self._surface.definitions()
-            ]
+            ],
+            "ttlMs": 0,
+            "cacheScope": "private",
         }
 
     def _tools_call(
@@ -190,8 +251,15 @@ class McpServer:
         try:
             resources = list(self._surface.resources())
         except ToolError as exc:
-            return _error(request_id, _RESOURCE_NOT_FOUND, str(exc))
-        return _result(request_id, {"resources": resources})
+            return _error(request_id, _INVALID_PARAMS, str(exc))
+        return _result(
+            request_id,
+            {
+                "resources": resources,
+                "ttlMs": 0,
+                "cacheScope": "private",
+            },
+        )
 
     def _resources_read(
         self, params: dict[str, Any], request_id: Any
@@ -202,8 +270,11 @@ class McpServer:
         try:
             output = self._surface.read_resource(uri)
         except ToolError as exc:
-            return _error(request_id, _RESOURCE_NOT_FOUND, str(exc))
-        return _result(request_id, output.model_dump(mode="json"))
+            return _error(request_id, _INVALID_PARAMS, str(exc))
+        result = output.model_dump(mode="json")
+        result["ttlMs"] = 0
+        result["cacheScope"] = "private"
+        return _result(request_id, result)
 
     def serve(
         self, stdin: TextIO | None = None, stdout: TextIO | None = None
@@ -254,17 +325,102 @@ def _tool_error_result(
     return result
 
 
+def _is_modern_request(params: dict[str, Any]) -> bool:
+    meta = params.get("_meta")
+    return isinstance(meta, dict) and any(
+        key in meta for key in _MODERN_META_KEYS
+    )
+
+
+def _validate_modern_meta(
+    params: dict[str, Any], request_id: Any
+) -> dict[str, Any] | None:
+    meta = params.get("_meta")
+    if not isinstance(meta, dict):
+        return _error(
+            request_id,
+            _INVALID_PARAMS,
+            f"missing _meta.{_PROTOCOL_VERSION_KEY}",
+        )
+    requested = meta.get(_PROTOCOL_VERSION_KEY)
+    if not isinstance(requested, str) or not requested.strip():
+        return _error(
+            request_id,
+            _INVALID_PARAMS,
+            f"missing _meta.{_PROTOCOL_VERSION_KEY}",
+        )
+    if requested != MCP_PROTOCOL_VERSION:
+        return _error(
+            request_id,
+            _UNSUPPORTED_PROTOCOL_VERSION,
+            f"unsupported protocol version {requested!r}",
+            data={
+                "supported": [MCP_PROTOCOL_VERSION],
+                "requested": requested,
+            },
+        )
+    capabilities = meta.get(_CLIENT_CAPABILITIES_KEY)
+    if not isinstance(capabilities, dict):
+        return _error(
+            request_id,
+            _INVALID_PARAMS,
+            f"missing _meta.{_CLIENT_CAPABILITIES_KEY}",
+        )
+    return None
+
+
+def _modern_client_name(params: dict[str, Any]) -> str | None:
+    meta = params.get("_meta")
+    if not isinstance(meta, dict):
+        return None
+    client = meta.get(_CLIENT_INFO_KEY)
+    if not isinstance(client, dict):
+        return None
+    name = client.get("name")
+    if isinstance(name, str) and name.strip():
+        return name.strip()
+    return None
+
+
+def _negotiated_protocol_version(params: dict[str, Any]) -> str:
+    requested = params.get("protocolVersion")
+    if (
+        isinstance(requested, str)
+        and requested in _SUPPORTED_PROTOCOL_VERSIONS
+    ):
+        return requested
+    return MCP_PROTOCOL_VERSION
+
+
 def _result(request_id: Any, result: dict[str, Any]) -> dict[str, Any]:
-    return {"jsonrpc": "2.0", "id": request_id, "result": result}
+    enriched = dict(result)
+    enriched.setdefault("resultType", "complete")
+    enriched.setdefault(
+        "_meta",
+        {
+            _SERVER_INFO_KEY: {
+                "name": SERVER_NAME,
+                "version": __version__,
+            }
+        },
+    )
+    return {"jsonrpc": "2.0", "id": request_id, "result": enriched}
 
 
 def _error(
-    request_id: Any, code: int, message: str
+    request_id: Any,
+    code: int,
+    message: str,
+    *,
+    data: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    error: dict[str, Any] = {"code": code, "message": message}
+    if data is not None:
+        error["data"] = data
     return {
         "jsonrpc": "2.0",
         "id": request_id,
-        "error": {"code": code, "message": message},
+        "error": error,
     }
 
 
