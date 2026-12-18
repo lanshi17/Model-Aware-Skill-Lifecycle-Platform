@@ -337,6 +337,7 @@ def test_acp_update_variants_and_cost_fallback(tmp_path: Path) -> None:
         ("no-stop-reason", "stopReason"),
         ("init-error", "initialize failed"),
         ("no-session-id", "sessionId"),
+        ("huge-message", "exceeds"),
         ("exit", "exited before completing"),
     ],
 )

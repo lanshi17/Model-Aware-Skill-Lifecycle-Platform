@@ -438,6 +438,39 @@ def test_mcp_resources_and_rpc_errors(
     )
     assert unknown_tool is not None
     assert unknown_tool["error"]["code"] == -32602
+    missing_jsonrpc = _call(server, {"id": 12, "method": "ping"})
+    assert missing_jsonrpc is not None
+    assert missing_jsonrpc["error"]["code"] == -32600
+    wrong_jsonrpc = _call(
+        server,
+        {"jsonrpc": "1.0", "id": 13, "method": "ping"},
+    )
+    assert wrong_jsonrpc is not None
+    assert wrong_jsonrpc["error"]["code"] == -32600
+    null_id = _call(
+        server,
+        {"jsonrpc": "2.0", "id": None, "method": "ping"},
+    )
+    assert null_id is not None
+    assert null_id["error"]["code"] == -32600
+    bad_id = _call(
+        server,
+        {"jsonrpc": "2.0", "id": {"bad": 1}, "method": "ping"},
+    )
+    assert bad_id is not None
+    assert bad_id["error"]["code"] == -32600
+    bool_id = _call(
+        server,
+        {"jsonrpc": "2.0", "id": True, "method": "ping"},
+    )
+    assert bool_id is not None
+    assert bool_id["error"]["code"] == -32600
+    nan_id = _call(
+        server,
+        {"jsonrpc": "2.0", "id": float("nan"), "method": "ping"},
+    )
+    assert nan_id is not None
+    assert nan_id["error"]["code"] == -32600
 
     parse_error = server._handle_line("{not json")
     assert parse_error is not None
@@ -527,6 +560,26 @@ def test_mcp_modern_discover_and_per_request_meta(tmp_path: Path) -> None:
     assert listed["result"]["resultType"] == "complete"
     assert listed["result"]["ttlMs"] == 0
     assert listed["result"]["cacheScope"] == "private"
+    no_client_meta = {
+        "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION,
+        "io.modelcontextprotocol/clientCapabilities": {},
+    }
+    no_client_listed = _call(
+        server,
+        _request("d2b", "tools/list", {"_meta": no_client_meta}),
+    )
+    assert no_client_listed is not None
+    assert no_client_listed["result"]["resultType"] == "complete"
+    bad_client = _call(
+        server,
+        _request(
+            "d2c",
+            "tools/list",
+            {"_meta": {**meta, "io.modelcontextprotocol/clientInfo": "bad"}},
+        ),
+    )
+    assert bad_client is not None
+    assert bad_client["result"]["resultType"] == "complete"
     resources = _call(
         server,
         _request("d3", "resources/list", {"_meta": meta}),

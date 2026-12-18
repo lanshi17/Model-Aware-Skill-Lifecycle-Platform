@@ -264,6 +264,16 @@ def main() -> int:
             if mode == "no-stop-reason":
                 _result(request_id, {})
                 continue
+            if mode == "huge-message":
+                _send(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": request_id,
+                        "result": {"stopReason": "end_turn"},
+                        "padding": "x" * (1024 * 1024),
+                    }
+                )
+                continue
             if mode == "usage-update":
                 _update(
                     session_id,

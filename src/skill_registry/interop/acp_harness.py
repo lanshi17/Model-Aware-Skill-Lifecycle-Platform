@@ -36,6 +36,7 @@ from skill_registry.execution.upgrade import ExecutionError
 
 _MAX_FINAL_TEXT_BYTES = 16 * 1024
 _MAX_STDERR_BYTES = 16 * 1024
+_MAX_STDOUT_MESSAGE_BYTES = 1024 * 1024
 _PROTOCOL_VERSION = 1
 
 
@@ -209,7 +210,7 @@ class _AgentProcess:
             ) from exc
         except OSError as exc:
             raise HarnessError(f"could not start ACP agent: {exc}") from exc
-        self._lines: queue.Queue[str | None] = queue.Queue()
+        self._lines: queue.Queue[str | HarnessError | None] = queue.Queue()
         self._stderr = ""
         self._stderr_lock = threading.Lock()
         self._stdout_thread = threading.Thread(
@@ -227,7 +228,18 @@ class _AgentProcess:
             self._lines.put(None)
             return
         try:
-            for line in stdout:
+            while True:
+                line = stdout.readline(_MAX_STDOUT_MESSAGE_BYTES + 1)
+                if not line:
+                    break
+                if len(line.encode("utf-8")) > _MAX_STDOUT_MESSAGE_BYTES:
+                    self._lines.put(
+                        HarnessError(
+                            "ACP agent message exceeds "
+                            f"{_MAX_STDOUT_MESSAGE_BYTES} bytes"
+                        )
+                    )
+                    return
                 self._lines.put(line)
         finally:
             self._lines.put(None)
@@ -271,6 +283,8 @@ class _AgentProcess:
             raise HarnessError(
                 f"ACP agent timed out on task {task_id!r}"
             ) from exc
+        if isinstance(line, HarnessError):
+            raise line
         if line is None:
             detail = self.stderr_text()
             code = self.process.poll()

@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from skill_registry import __version__
 from skill_registry.domain.errors import LifecycleError
 from skill_registry.events import default_skills_root
+from skill_registry.interop.limits import FileBoundaryError, read_utf8_bounded
 from skill_registry.spec.skill_md import parse_skill_markdown
 from skill_registry.storage.records import RecordStatus, SkillRecord
 from skill_registry.storage.sqlite import SqliteMetadataRegistry
@@ -146,9 +147,13 @@ def _skill_card(skills_root: Path, record: SkillRecord) -> A2ASkill | None:
         return None
     try:
         document = parse_skill_markdown(
-            skill_md.read_text(encoding="utf-8"), allow_extensions=True
+            read_utf8_bounded(
+                skill_md,
+                label=f"skill {name}/SKILL.md",
+            ),
+            allow_extensions=True,
         )
-    except (OSError, LifecycleError, ValidationError):
+    except (FileBoundaryError, LifecycleError, ValidationError):
         return None
     return A2ASkill(
         id=name,

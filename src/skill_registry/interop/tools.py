@@ -62,6 +62,7 @@ from skill_registry.evolution import (
 )
 from skill_registry.execution.models import TaskSet
 from skill_registry.execution.tasksets import load_task_set
+from skill_registry.interop.limits import FileBoundaryError, read_utf8_bounded
 from skill_registry.optimization.adapter import SubprocessOptimizer
 from skill_registry.routing import SkillRouteHit, VisibilityMode, search_skills
 from skill_registry.service import SkillService
@@ -82,7 +83,6 @@ from skill_registry.usage import (
     build_usage_report,
 )
 
-_MAX_RESOURCE_BYTES = 256 * 1024
 _MAX_PROPOSAL_FILES = 64
 _MAX_PROPOSAL_BYTES = 512 * 1024
 
@@ -640,30 +640,23 @@ def _read_skill_file(
         raise ToolError(f"skill file {path!r} escapes the skill directory")
     if not target.is_file():
         raise ToolError(f"skill file {name}/{path} does not exist")
-    if target.stat().st_size > _MAX_RESOURCE_BYTES:
-        raise ToolError(
-            f"skill file {name}/{path} exceeds {_MAX_RESOURCE_BYTES} bytes"
-        )
     try:
-        raw = target.read_bytes()
-    except OSError as exc:
-        raise ToolError(f"could not read skill file {name}/{path}: {exc}") from exc
-    if len(raw) > _MAX_RESOURCE_BYTES:
-        raise ToolError(
-            f"skill file {name}/{path} exceeds {_MAX_RESOURCE_BYTES} bytes"
+        content = read_utf8_bounded(
+            target,
+            label=f"skill file {name}/{path}",
         )
-    try:
-        content = raw.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise ToolError(
-            f"skill file {name}/{path} is not UTF-8 text"
-        ) from exc
+    except FileBoundaryError as exc:
+        raise ToolError(str(exc)) from exc
     skill_md = directory / "SKILL.md"
     try:
-        document = parse_skill_markdown(
-            skill_md.read_text(encoding="utf-8"), allow_extensions=True
+        skill_md_text = read_utf8_bounded(
+            skill_md,
+            label=f"skill {name}/SKILL.md",
         )
-    except (OSError, LifecycleError, ValidationError) as exc:
+        document = parse_skill_markdown(
+            skill_md_text, allow_extensions=True
+        )
+    except (FileBoundaryError, LifecycleError, ValidationError) as exc:
         raise ToolError(
             f"skill {name!r} has an invalid SKILL.md: {exc}"
         ) from exc
@@ -964,20 +957,25 @@ def skill_propose_candidate(
 def _normalize_proposal_files(
     name: str, files: Mapping[str, str]
 ) -> dict[str, str]:
+    for path in files:
+        _validate_proposal_path(path)
     if any(path.startswith("skills/") for path in files):
         return dict(files)
     normalized: dict[str, str] = {}
     for path, text in files.items():
-        candidate = Path(path)
-        if (
-            path.startswith("/")
-            or "\\" in path
-            or "\x00" in path
-            or any(part in ("", ".", "..") for part in candidate.parts)
-        ):
-            raise ToolError(f"invalid proposed file path {path!r}")
         normalized[f"skills/{name}/{path}"] = text
     return normalized
+
+
+def _validate_proposal_path(path: str) -> None:
+    if (
+        not path
+        or path.startswith("/")
+        or "\\" in path
+        or "\x00" in path
+        or any(part in ("", ".", "..") for part in path.split("/"))
+    ):
+        raise ToolError(f"invalid proposed file path {path!r}")
 
 
 def skill_pending_list(
@@ -1364,10 +1362,13 @@ class ToolSurface:
                 continue
             try:
                 document = parse_skill_markdown(
-                    skill_md.read_text(encoding="utf-8"),
+                    read_utf8_bounded(
+                        skill_md,
+                        label=f"skill {record.name}/SKILL.md",
+                    ),
                     allow_extensions=True,
                 )
-            except (OSError, LifecycleError, ValidationError):
+            except (FileBoundaryError, LifecycleError, ValidationError):
                 continue
             resources.append(
                 {
@@ -1396,7 +1397,10 @@ class ToolSurface:
         )
 
     def read_resource(self, uri: str) -> ResourceReadOutput:
-        parsed = urlsplit(uri)
+        try:
+            parsed = urlsplit(uri)
+        except ValueError as exc:
+            raise ToolError(f"unsupported resource URI {uri!r}") from exc
         if parsed.scheme != "skill" or not parsed.netloc:
             raise ToolError(f"unsupported resource URI {uri!r}")
         if parsed.query or parsed.fragment:

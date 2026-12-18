@@ -13,6 +13,7 @@ from pydantic import ValidationError
 
 from skill_registry.cli import main
 from skill_registry.events import EventKind, EventLedger
+from skill_registry.interop.limits import FileBoundaryError, read_utf8_bounded
 from skill_registry.interop.tools import (
     SkillEventsListInput,
     SkillOptimizeInput,
@@ -266,6 +267,17 @@ def test_skill_read_paths_frontmatter_and_events(tmp_path: Path) -> None:
         surface.call("skill_read", {"name": "alpha", "path": "big.txt"})
     with pytest.raises(ToolError, match="not installed"):
         surface.call("skill_read", {"name": "missing"})
+    huge_skill = _write_skill(
+        ctx.skills_root,
+        "huge-skill",
+        body="x" * (256 * 1024),
+    )
+    assert huge_skill.is_dir()
+    (huge_skill / "notes.md").write_text("small note", encoding="utf-8")
+    with pytest.raises(ToolError, match="exceeds"):
+        surface.call(
+            "skill_read", {"name": "huge-skill", "path": "notes.md"}
+        )
 
 
 def test_skill_read_soft_event_failure_and_disabled_events(
@@ -607,6 +619,48 @@ def test_propose_candidate_and_pending_list(tmp_path: Path) -> None:
             "skill_propose_candidate",
             {**missing, "name": "bad", "files": mismatch_files},
         )
+    traversal_files = {
+        "skills/pathbad/SKILL.md": (
+            "---\n"
+            "name: pathbad\n"
+            "description: path bad skill.\n"
+            "---\n"
+            "# Path bad\n"
+        ),
+        "skills/pathbad/../evil.txt": "x",
+    }
+    with pytest.raises(ToolError):
+        surface.call(
+            "skill_propose_candidate",
+            {
+                "name": "pathbad",
+                "version": "0.1.0",
+                "rationale": "path traversal",
+                "files": traversal_files,
+            },
+        )
+    absolute_files = {
+        "skills/pathbad/SKILL.md": (
+            "---\n"
+            "name: pathbad\n"
+            "description: path bad skill.\n"
+            "---\n"
+            "# Path bad\n"
+        ),
+        "/tmp/evil.txt": "x",
+    }
+    with pytest.raises(ToolError):
+        surface.call(
+            "skill_propose_candidate",
+            {
+                "name": "pathbad",
+                "version": "0.1.0",
+                "rationale": "absolute path",
+                "files": absolute_files,
+            },
+        )
+    with pytest.raises(ToolError, match="not registered"):
+        surface.call("skill_show", {"name": "pathbad"})
     with pytest.raises(ValidationError):
         surface.call(
             "skill_propose_candidate",
@@ -925,9 +979,37 @@ def test_resources_list_templates_and_read(tmp_path: Path) -> None:
         "skill://alpha/missing.md",
         "skill://Bad_Name",
         "skill://escape",
+        "skill://[::1",
     ):
         with pytest.raises(ToolError):
             surface.read_resource(uri)
+    huge = _write_skill(ctx.skills_root, "huge")
+    assert (
+        main(
+            [
+                "import",
+                str(huge),
+                "--version",
+                "1.0.0",
+                "--approve",
+                "--reviewer",
+                "tester",
+                "--repo",
+                str(ctx.repo),
+                "--database",
+                str(ctx.database),
+            ]
+        )
+        == 0
+    )
+    (huge / "SKILL.md").write_text(
+        "---\nname: huge\ndescription: huge.\n---\n"
+        + "x" * (256 * 1024),
+        encoding="utf-8",
+    )
+    assert "skill://huge" not in {
+        item["uri"] for item in build_surface(ctx).resources()
+    }
 
 
 def test_tool_output_summaries_input_validation_and_shared_ledger(
@@ -989,3 +1071,21 @@ def test_event_disabled_propose_and_optimize_paths(
         },
     )
     assert result.status == "pending"
+
+
+def test_bounded_utf8_reader_errors(tmp_path: Path) -> None:
+    with pytest.raises(FileBoundaryError, match="could not read"):
+        read_utf8_bounded(tmp_path / "missing.txt", label="missing.txt")
+    directory = tmp_path / "directory"
+    directory.mkdir()
+    with pytest.raises(FileBoundaryError, match="could not read"):
+        read_utf8_bounded(directory, label="directory")
+    binary = tmp_path / "binary.bin"
+    binary.write_bytes(b"\xff\xfe")
+    with pytest.raises(FileBoundaryError, match="not UTF-8"):
+        read_utf8_bounded(binary, label="binary.bin")
+    text = tmp_path / "text.md"
+    text.write_text("ok", encoding="utf-8")
+    assert read_utf8_bounded(text, label="text.md") == "ok"
+    with pytest.raises(FileBoundaryError, match="exceeds"):
+        read_utf8_bounded(text, label="text.md", max_bytes=1)

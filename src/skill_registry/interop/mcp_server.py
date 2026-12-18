@@ -10,6 +10,7 @@ when explicitly enabled at server startup.
 from __future__ import annotations
 
 import json
+import math
 import sys
 from typing import Any, TextIO
 
@@ -44,6 +45,7 @@ _MODERN_META_KEYS = (
     _CLIENT_INFO_KEY,
     _CLIENT_CAPABILITIES_KEY,
 )
+_MISSING = object()
 
 
 class McpServer:
@@ -65,25 +67,42 @@ class McpServer:
     def handle_message(self, message: Any) -> dict[str, Any] | None:
         if not isinstance(message, dict):
             return _error(None, _INVALID_REQUEST, "request must be an object")
-        request_id = message.get("id")
+        raw_id = message.get("id", _MISSING)
+        if raw_id is _MISSING:
+            request_id = None
+            is_notification = True
+        elif not _valid_request_id(raw_id):
+            return _error(
+                None,
+                _INVALID_REQUEST,
+                "id must be a string or number",
+            )
+        else:
+            request_id = raw_id
+            is_notification = False
+        if message.get("jsonrpc") != "2.0":
+            return _error(
+                request_id,
+                _INVALID_REQUEST,
+                "jsonrpc must be 2.0",
+            )
         method = message.get("method")
         if not isinstance(method, str) or not method:
             return _error(request_id, _INVALID_REQUEST, "method must be a string")
         params = message.get("params")
         if params is None:
             params = {}
-        is_notification = "id" not in message
         if not isinstance(params, dict):
             if is_notification:
                 return None
             return _error(request_id, _INVALID_PARAMS, "params must be an object")
-        modern = _is_modern_request(params)
-        if modern:
-            invalid = _validate_modern_meta(params, request_id)
+        modern_meta = _modern_meta(params)
+        if modern_meta is not None:
+            invalid = _validate_modern_meta(modern_meta, request_id)
             if invalid is not None:
                 return invalid
             previous = self._surface.ctx.client_name
-            self._surface.ctx.client_name = _modern_client_name(params)
+            self._surface.ctx.client_name = _modern_client_name(modern_meta)
             try:
                 response = self._dispatch(
                     method, params, request_id, is_notification
@@ -314,34 +333,37 @@ class McpServer:
 
 
 def _tool_error_result(
-    message: str, structured: dict[str, Any] | None = None
+    message: str, structured: dict[str, Any]
 ) -> dict[str, Any]:
-    result: dict[str, Any] = {
+    return {
         "content": [{"type": "text", "text": message}],
+        "structuredContent": structured,
         "isError": True,
     }
-    if structured is not None:
-        result["structuredContent"] = structured
-    return result
 
 
-def _is_modern_request(params: dict[str, Any]) -> bool:
+def _modern_meta(params: dict[str, Any]) -> dict[str, Any] | None:
     meta = params.get("_meta")
-    return isinstance(meta, dict) and any(
+    if isinstance(meta, dict) and any(
         key in meta for key in _MODERN_META_KEYS
-    )
+    ):
+        return meta
+    return None
+
+
+def _valid_request_id(value: Any) -> bool:
+    if isinstance(value, str):
+        return True
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return True
+    return isinstance(value, float) and math.isfinite(value)
 
 
 def _validate_modern_meta(
-    params: dict[str, Any], request_id: Any
+    meta: dict[str, Any], request_id: Any
 ) -> dict[str, Any] | None:
-    meta = params.get("_meta")
-    if not isinstance(meta, dict):
-        return _error(
-            request_id,
-            _INVALID_PARAMS,
-            f"missing _meta.{_PROTOCOL_VERSION_KEY}",
-        )
     requested = meta.get(_PROTOCOL_VERSION_KEY)
     if not isinstance(requested, str) or not requested.strip():
         return _error(
@@ -369,10 +391,7 @@ def _validate_modern_meta(
     return None
 
 
-def _modern_client_name(params: dict[str, Any]) -> str | None:
-    meta = params.get("_meta")
-    if not isinstance(meta, dict):
-        return None
+def _modern_client_name(meta: dict[str, Any]) -> str | None:
     client = meta.get(_CLIENT_INFO_KEY)
     if not isinstance(client, dict):
         return None
