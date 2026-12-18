@@ -105,11 +105,15 @@ MCP 提案沿用 `RevisionOrigin.HUMAN`，审计通过 `proposed_by="mcp:<client
 
 ### 官方 SDK 一致性测试
 
-运行时不新增依赖，`mcp` 官方 Python SDK 不在生产依赖或锁定 dev 依赖组中。
+运行时不新增依赖；`mcp` 官方 Python SDK 只加入 `[dependency-groups].dev`
+（当前锁定 `mcp==2.3.0`）。
 `tests/test_interop_mcp.py` 的官方 client 一致性用例在 SDK 不可用时以 `pytest.importorskip`
-跳过并说明原因；其余 MCP 集成测试直接以逐行 JSON-RPC 驱动真实 `mcp serve` 子进程。
+跳过并说明原因；在 dev 环境会真实启动 `mcp serve` 子进程并分别用现代
+（`mode="2026-07-28"`）与 legacy（`mode="legacy"`）客户端执行 `tools/list`、
+`resources/list`、`resources/templates/list`、`tools/call`、`resources/read`。
+其余 MCP 集成测试直接以逐行 JSON-RPC 驱动真实 `mcp serve` 子进程。
 
-本会话另在隔离临时 venv 安装 `mcp==2.3.0` 做了真实客户端验证：
+已用 `mcp==2.3.0` 在隔离 venv 验证：
 
 - `mode="2026-07-28"` 与现代生命周期：`server/discover`、`tools/list`（10 tools）、
   `resources/list`、`resources/templates/list`、`tools/call(skill_search/skill_read)`、

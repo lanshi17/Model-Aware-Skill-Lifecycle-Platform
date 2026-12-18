@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import os
@@ -15,6 +16,7 @@ import pytest
 from pydantic import BaseModel
 
 from skill_registry.cli import main
+from skill_registry.events import EventKind, EventLedger
 from skill_registry.interop.mcp_server import (
     MCP_PROTOCOL_VERSION,
     McpServer,
@@ -85,6 +87,14 @@ def _request(
 
 def _call(server: McpServer, message: Any) -> dict[str, Any] | None:
     return server.handle_message(message)
+
+
+def _structured(result: Any) -> dict[str, Any]:
+    value = getattr(result, "structuredContent", None)
+    if value is None:
+        value = getattr(result, "structured_content", None)
+    assert isinstance(value, dict)
+    return value
 
 
 def test_mcp_initialize_tools_and_calls(tmp_path: Path) -> None:
@@ -837,6 +847,91 @@ def test_mcp_cli_serve_in_process_uses_default_skills_root(
 
 def test_mcp_official_sdk_consistency(tmp_path: Path) -> None:
     mcp = pytest.importorskip(
-        "mcp", reason="official mcp SDK is not in the runtime dependency set"
+        "mcp", reason="official mcp SDK is not installed in this environment"
     )
-    assert mcp is not None
+    client_cls = getattr(mcp, "Client", None)
+    params_cls = getattr(mcp, "StdioServerParameters", None)
+    if client_cls is None or params_cls is None:
+        pytest.skip("installed mcp SDK lacks the modern Client API")
+    ctx = _seed(tmp_path)
+    events_path = tmp_path / "sdk-events.jsonl"
+    server = params_cls(
+        command=sys.executable,
+        args=[
+            "-c",
+            "from skill_registry.cli import main; raise SystemExit(main())",
+            "mcp",
+            "serve",
+            "--skills-root",
+            str(ctx.skills_root),
+            "--repo",
+            str(ctx.repo),
+            "--database",
+            str(ctx.database),
+            "--experiments-db",
+            str(ctx.experiments_db),
+            "--event-log",
+            str(events_path),
+        ],
+        env={**os.environ, "PYTHONPATH": _SRC},
+        cwd=str(tmp_path),
+    )
+
+    async def exercise(mode: str) -> None:
+        async with client_cls(server, mode=mode) as client:
+            tools = await client.list_tools()
+            assert len(tools.tools) == 10
+            resources = await client.list_resources()
+            assert [str(item.uri) for item in resources.resources] == [
+                "skill://alpha"
+            ]
+            templates = await client.list_resource_templates()
+            template_items = getattr(
+                templates,
+                "resourceTemplates",
+                getattr(templates, "resource_templates", []),
+            )
+            assert [
+                getattr(
+                    item,
+                    "uriTemplate",
+                    getattr(item, "uri_template", ""),
+                )
+                for item in template_items
+            ] == ["skill://{name}", "skill://{name}/{path}"]
+            search = await client.call_tool(
+                "skill_search", {"query": "alpha"}
+            )
+            structured = _structured(search)
+            assert structured["hits"][0]["name"] == "alpha"
+            read = await client.call_tool(
+                "skill_read", {"name": "alpha"}
+            )
+            structured = _structured(read)
+            assert structured["name"] == "alpha"
+            resource = await client.read_resource("skill://alpha")
+            assert "Use alpha carefully." in resource.contents[0].text
+
+    asyncio.run(exercise("2026-07-28"))
+    asyncio.run(exercise("legacy"))
+    events = EventLedger(events_path).read()
+    assert (
+        len(
+            [
+                event
+                for event in events
+                if event.event is EventKind.SKILL_SEARCH
+            ]
+        )
+        == 2
+    )
+    assert (
+        len(
+            [
+                event
+                for event in events
+                if event.event is EventKind.SKILL_READ
+            ]
+        )
+        == 4
+    )
