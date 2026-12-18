@@ -16,8 +16,16 @@ from skill_registry.interop.agent_card import (
     build_mcp_server_metadata,
     server_metadata_json,
 )
+from skill_registry.interop.governance import (
+    build_governance_report,
+    governance_report_json,
+)
 from skill_registry.interop.mcp_server import serve_stdio
-from skill_registry.interop.otel import OtelExportRequest, export_otel
+from skill_registry.interop.otel import (
+    GENAI_SEMCONV_VERSION,
+    OtelExportRequest,
+    export_otel,
+)
 from skill_registry.interop.tools import ToolContext, build_surface
 
 _DEFAULT_REPO = Path(".skill-registry/repo")
@@ -63,6 +71,7 @@ def _mcp_serve(args: argparse.Namespace) -> int:
         event_log=args.event_log,
         shared_ledger=args.shared_ledger,
         enable_propose=bool(args.enable_propose),
+        task_set_roots=tuple(args.task_set_root or ()),
         optimizer_commands=commands if args.enable_optimize else (),
         optimizer_timeout=args.optimizer_timeout,
     )
@@ -82,6 +91,7 @@ def _export_otel(args: argparse.Namespace) -> int:
         include_payload=bool(args.include_payload),
         skill_name=args.skill_name,
         harness_id=args.harness_id,
+        semconv_version=args.semconv_version,
         output=args.output,
         otlp_endpoint=args.otlp_endpoint,
     )
@@ -112,6 +122,16 @@ def _mcp_agent_card(args: argparse.Namespace) -> int:
 def _mcp_server_json(args: argparse.Namespace) -> int:
     metadata = build_mcp_server_metadata()
     return _write_metadata(server_metadata_json(metadata), args.output)
+
+
+def _mcp_governance_report(args: argparse.Namespace) -> int:
+    report = build_governance_report(
+        skills_root=args.skills_root,
+        database=args.database,
+        event_log=args.event_log,
+        shared_ledger=args.shared_ledger,
+    )
+    return _write_metadata(governance_report_json(report), args.output)
 
 
 def add_interop_commands(subparsers: Any) -> None:
@@ -155,6 +175,14 @@ def add_interop_commands(subparsers: Any) -> None:
         help="expose pending-candidate proposal tools",
     )
     serve.add_argument(
+        "--task-set-root",
+        action="append",
+        type=Path,
+        default=[],
+        metavar="DIR",
+        help="additional allowed task-set root (repeatable)",
+    )
+    serve.add_argument(
         "--enable-optimize",
         action="store_true",
         help="expose the optimizer wrapper tool",
@@ -190,13 +218,28 @@ def add_interop_commands(subparsers: Any) -> None:
     server_json.add_argument("--output", type=Path)
     server_json.set_defaults(handler=_mcp_server_json)
 
+    governance = sub.add_parser(
+        "governance-report",
+        help="export a read-only MCP/ACP proposal and event audit report",
+    )
+    governance.add_argument(
+        "--skills-root",
+        type=Path,
+        help="default: $SKILL_REGISTRY_SKILLS_ROOT or ~/.agents/skills",
+    )
+    governance.add_argument("--database", type=Path, default=_DEFAULT_DATABASE)
+    governance.add_argument("--event-log", type=Path)
+    governance.add_argument("--shared-ledger", type=Path)
+    governance.add_argument("--output", type=Path)
+    governance.set_defaults(handler=_mcp_governance_report)
+
     export = subparsers.add_parser(
         "export-otel",
         help="export lifecycle events or evaluation records as OTLP/JSON",
     )
     export.add_argument(
         "--source",
-        choices=["events", "evaluation"],
+        choices=["events", "evaluation", "metrics"],
         required=True,
     )
     export.add_argument("--event-log", type=Path)
@@ -220,6 +263,14 @@ def add_interop_commands(subparsers: Any) -> None:
     export.add_argument(
         "--harness-id",
         help="harness id attribute for evaluation export (overrides metadata)",
+    )
+    export.add_argument(
+        "--semconv-version",
+        default=GENAI_SEMCONV_VERSION,
+        help=(
+            "GenAI semantic convention mapping version "
+            f"(default and only supported: {GENAI_SEMCONV_VERSION})"
+        ),
     )
     export.add_argument("--output", type=Path, required=True)
     export.add_argument("--otlp-endpoint")

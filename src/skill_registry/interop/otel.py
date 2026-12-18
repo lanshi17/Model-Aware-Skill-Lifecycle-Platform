@@ -18,7 +18,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+)
 
 from skill_registry import __version__
 from skill_registry.domain.errors import LifecycleError
@@ -37,6 +43,7 @@ from skill_registry.execution.records import (
 from skill_registry.storage.traces import DirectoryTraceStore, TraceStoreError
 
 GENAI_SEMCONV_VERSION = "1.46.0"
+SUPPORTED_SEMCONV_VERSIONS = (GENAI_SEMCONV_VERSION,)
 SCOPE_NAME = "skill_registry.interop.otel"
 
 _SPAN_KIND_INTERNAL = 1
@@ -53,7 +60,7 @@ class OtelExportRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    source: Literal["events", "evaluation"]
+    source: Literal["events", "evaluation", "metrics"]
     event_log: Path | None = None
     skills_root: Path | None = None
     records_dir: Path | None = None
@@ -63,8 +70,19 @@ class OtelExportRequest(BaseModel):
     include_payload: bool = False
     skill_name: str | None = Field(default=None, min_length=1)
     harness_id: str | None = Field(default=None, min_length=1)
+    semconv_version: str = GENAI_SEMCONV_VERSION
     output: Path | None = None
     otlp_endpoint: str | None = None
+
+    @field_validator("semconv_version")
+    @classmethod
+    def _supported_semconv_version(cls, value: str) -> str:
+        if value not in SUPPORTED_SEMCONV_VERSIONS:
+            raise ValueError(
+                "unsupported GenAI semconv version "
+                f"{value!r}; supported: {', '.join(SUPPORTED_SEMCONV_VERSIONS)}"
+            )
+        return value
 
 
 class OtelExportResult(BaseModel):
@@ -77,6 +95,7 @@ class OtelExportResult(BaseModel):
     spans: int
     events: int = 0
     records: int = 0
+    metric_points: int = 0
     posted: int = 0
     output: str | None = None
 
@@ -153,18 +172,23 @@ def _span(
     return span
 
 
-def _batch(spans: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+def _resource_attributes(semconv_version: str) -> dict[str, Any]:
+    return {
+        "service.name": "skill-registry",
+        "skill_registry.semconv_version": semconv_version,
+    }
+
+
+def _batch(
+    spans: Sequence[Mapping[str, Any]],
+    semconv_version: str = GENAI_SEMCONV_VERSION,
+) -> dict[str, Any]:
     return {
         "resourceSpans": [
             {
                 "resource": {
                     "attributes": _attributes(
-                        {
-                            "service.name": "skill-registry",
-                            "skill_registry.semconv_version": (
-                                GENAI_SEMCONV_VERSION
-                            ),
-                        }
+                        _resource_attributes(semconv_version)
                     )
                 },
                 "scopeSpans": [
@@ -607,10 +631,330 @@ def _trace_payload_for(
         raise OtelExportError(str(exc)) from exc
 
 
+def _data_point(
+    attributes: Mapping[str, Any],
+    value: int | float,
+    *,
+    start_ns: str,
+    time_ns: str,
+) -> dict[str, Any]:
+    point: dict[str, Any] = {
+        "attributes": _attributes(attributes),
+        "startTimeUnixNano": start_ns,
+        "timeUnixNano": time_ns,
+    }
+    if isinstance(value, int) and not isinstance(value, bool):
+        point["asInt"] = str(value)
+    else:
+        point["asDouble"] = float(value)
+    return point
+
+
+def _sum_metric(
+    name: str,
+    description: str,
+    unit: str,
+    points: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    return {
+        "name": name,
+        "description": description,
+        "unit": unit,
+        "sum": {
+            "aggregationTemporality": 2,
+            "isMonotonic": True,
+            "dataPoints": list(points),
+        },
+    }
+
+
+def _gauge_metric(
+    name: str,
+    description: str,
+    unit: str,
+    points: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    return {
+        "name": name,
+        "description": description,
+        "unit": unit,
+        "gauge": {"dataPoints": list(points)},
+    }
+
+
+def _metrics_batch(
+    metrics: Sequence[Mapping[str, Any]],
+    semconv_version: str,
+) -> dict[str, Any]:
+    return {
+        "resourceMetrics": [
+            {
+                "resource": {
+                    "attributes": _attributes(
+                        _resource_attributes(semconv_version)
+                    )
+                },
+                "scopeMetrics": [
+                    {
+                        "scope": {
+                            "name": SCOPE_NAME,
+                            "version": __version__,
+                        },
+                        "metrics": list(metrics),
+                    }
+                ],
+            }
+        ]
+    }
+
+
+def _time_bounds(events: Sequence[LifecycleEvent]) -> tuple[str, str]:
+    nanos = [_event_nanos(event) for event in events]
+    numeric = [int(value) for value in nanos]
+    return str(min(numeric)), str(max(numeric))
+
+
+def _event_metrics(
+    events: Sequence[LifecycleEvent],
+) -> list[dict[str, Any]]:
+    reads: dict[tuple[str, str], list[LifecycleEvent]] = {}
+    searches: dict[str, list[LifecycleEvent]] = {}
+    lifecycle: dict[tuple[str, str], list[LifecycleEvent]] = {}
+    for event in events:
+        if event.event is EventKind.SKILL_READ:
+            reads.setdefault(
+                (event.skill or "", event.source), []
+            ).append(event)
+        elif event.event is EventKind.SKILL_SEARCH:
+            searches.setdefault(event.source, []).append(event)
+        else:
+            lifecycle.setdefault(
+                (event.event.value, event.source), []
+            ).append(event)
+    metrics: list[dict[str, Any]] = []
+    if reads:
+        points: list[dict[str, Any]] = []
+        for (skill, source), group in sorted(reads.items()):
+            start_ns, time_ns = _time_bounds(group)
+            attributes: dict[str, Any] = {
+                "skill_registry.source": source
+            }
+            if skill:
+                attributes["skill_registry.skill.name"] = skill
+            points.append(
+                _data_point(
+                    attributes,
+                    len(group),
+                    start_ns=start_ns,
+                    time_ns=time_ns,
+                )
+            )
+        metrics.append(
+            _sum_metric(
+                "skill_registry.skill.reads",
+                "Skill read events recorded in the lifecycle ledger.",
+                "{call}",
+                points,
+            )
+        )
+    if searches:
+        points = []
+        for source, group in sorted(searches.items()):
+            start_ns, time_ns = _time_bounds(group)
+            points.append(
+                _data_point(
+                    {"skill_registry.source": source},
+                    len(group),
+                    start_ns=start_ns,
+                    time_ns=time_ns,
+                )
+            )
+        metrics.append(
+            _sum_metric(
+                "skill_registry.skill.searches",
+                "Skill search events recorded in the lifecycle ledger.",
+                "{call}",
+                points,
+            )
+        )
+    if lifecycle:
+        points = []
+        for (kind, source), group in sorted(lifecycle.items()):
+            start_ns, time_ns = _time_bounds(group)
+            points.append(
+                _data_point(
+                    {
+                        "skill_registry.event": kind,
+                        "skill_registry.source": source,
+                    },
+                    len(group),
+                    start_ns=start_ns,
+                    time_ns=time_ns,
+                )
+            )
+        metrics.append(
+            _sum_metric(
+                "skill_registry.lifecycle.events",
+                "Lifecycle events recorded in the ledger.",
+                "{event}",
+                points,
+            )
+        )
+    return metrics
+
+
+def _evaluation_metrics(
+    records: Sequence[tuple[EvaluationCaseRecord, Mapping[str, str]]],
+    request: OtelExportRequest,
+) -> list[dict[str, Any]]:
+    groups: dict[
+        tuple[str, str, str, str, str, str], list[EvaluationCaseRecord]
+    ] = {}
+    for record, metadata in records:
+        skill_name = request.skill_name or metadata.get("skill_name", "")
+        harness_id = request.harness_id or metadata.get("harness_id")
+        agent_name = _agent_name(record, harness_id)
+        key = (
+            record.model_id,
+            record.config.value,
+            record.task_set_id,
+            record.evaluator_id,
+            skill_name,
+            agent_name,
+        )
+        groups.setdefault(key, []).append(record)
+    if not groups:
+        return []
+    quality_points: list[dict[str, Any]] = []
+    success_points: list[dict[str, Any]] = []
+    request_points: list[dict[str, Any]] = []
+    cost_points: list[dict[str, Any]] = []
+    for key, group in sorted(groups.items()):
+        (
+            model_id,
+            config,
+            task_set_id,
+            evaluator_id,
+            skill_name,
+            agent_name,
+        ) = key
+        attributes: dict[str, Any] = {
+            "gen_ai.agent.name": agent_name,
+            "gen_ai.request.model": model_id,
+            "skill_registry.eval.config": config,
+            "skill_registry.task_set.id": task_set_id,
+            "skill_registry.evaluator.id": evaluator_id,
+        }
+        if skill_name:
+            attributes["skill_registry.skill.name"] = skill_name
+        time_ns = str(
+            max((record.latency_ms for record in group), default=0)
+            * 1_000_000
+        )
+        quality_points.append(
+            _data_point(
+                attributes,
+                sum(record.quality for record in group) / len(group),
+                start_ns="0",
+                time_ns=time_ns,
+            )
+        )
+        success_points.append(
+            _data_point(
+                attributes,
+                sum(1 for record in group if record.success) / len(group),
+                start_ns="0",
+                time_ns=time_ns,
+            )
+        )
+        request_points.append(
+            _data_point(
+                attributes,
+                len(group),
+                start_ns="0",
+                time_ns=time_ns,
+            )
+        )
+        cost_points.append(
+            _data_point(
+                attributes,
+                sum(record.cost_usd for record in group),
+                start_ns="0",
+                time_ns=time_ns,
+            )
+        )
+    return [
+        _gauge_metric(
+            "skill_registry.eval.quality",
+            "Mean evaluation quality per model/config/task-set/evaluator.",
+            "1",
+            quality_points,
+        ),
+        _gauge_metric(
+            "skill_registry.eval.success_rate",
+            "Evaluation success rate per model/config/task-set/evaluator.",
+            "1",
+            success_points,
+        ),
+        _sum_metric(
+            "skill_registry.eval.requests",
+            "Evaluation cases per model/config/task-set/evaluator.",
+            "{case}",
+            request_points,
+        ),
+        _sum_metric(
+            "skill_registry.eval.cost_usd",
+            "Total evaluation cost in USD per model/config/task-set/evaluator.",
+            "USD",
+            cost_points,
+        ),
+    ]
+
+
+def _metric_points(batches: Sequence[Mapping[str, Any]]) -> int:
+    total = 0
+    for batch in batches:
+        for resource in batch.get("resourceMetrics", []):
+            for scope in resource.get("scopeMetrics", []):
+                for metric in scope.get("metrics", []):
+                    for kind in ("sum", "gauge"):
+                        payload = metric.get(kind)
+                        if isinstance(payload, dict):
+                            total += len(payload.get("dataPoints", []))
+    return total
+
+
+def _metrics_batches(
+    request: OtelExportRequest,
+) -> tuple[list[dict[str, Any]], int]:
+    if request.event_log is None and request.records_dir is None:
+        raise OtelExportError(
+            "--source metrics requires --event-log and/or --records-dir"
+        )
+    batches: list[dict[str, Any]] = []
+    if request.event_log is not None:
+        batches.append(
+            _metrics_batch(
+                _event_metrics(_read_events(request)),
+                request.semconv_version,
+            )
+        )
+    if request.records_dir is not None:
+        batches.append(
+            _metrics_batch(
+                _evaluation_metrics(_read_records(request), request),
+                request.semconv_version,
+            )
+        )
+    return batches, _metric_points(batches)
+
+
 def build_batches(
     request: OtelExportRequest,
 ) -> tuple[list[dict[str, Any]], int]:
     """Build one ``ExportTraceServiceRequest`` batch per source item."""
+    if request.source == "metrics":
+        return _metrics_batches(request)
     batches: list[dict[str, Any]] = []
     source_count = 0
     if request.source == "events":
@@ -623,7 +967,8 @@ def build_batches(
                             event,
                             include_payload=request.include_payload,
                         )
-                    ]
+                    ],
+                    request.semconv_version,
                 )
             )
         return batches, source_count
@@ -647,7 +992,7 @@ def build_batches(
             skill_name=skill_name,
             harness_id=harness_id,
         )
-        batches.append(_batch(spans))
+        batches.append(_batch(spans, request.semconv_version))
     return batches, source_count
 
 
@@ -726,14 +1071,21 @@ def export_otel(request: OtelExportRequest) -> OtelExportResult:
     return OtelExportResult(
         source=request.source,
         batches=len(batches),
-        spans=sum(
-            len(scope["spans"])
-            for batch in batches
-            for resource in batch["resourceSpans"]
-            for scope in resource["scopeSpans"]
+        spans=(
+            0
+            if request.source == "metrics"
+            else sum(
+                len(scope["spans"])
+                for batch in batches
+                for resource in batch["resourceSpans"]
+                for scope in resource["scopeSpans"]
+            )
         ),
         events=source_count if request.source == "events" else 0,
         records=source_count if request.source == "evaluation" else 0,
+        metric_points=(
+            source_count if request.source == "metrics" else 0
+        ),
         posted=posted,
         output=None if request.output is None else str(request.output),
     )

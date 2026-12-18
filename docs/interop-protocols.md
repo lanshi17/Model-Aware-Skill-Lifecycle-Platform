@@ -55,6 +55,8 @@ uv run skill-registry mcp serve \
 `--event-log`、`--shared-ledger` 与 `--skills-root` 遵循现有 `SKILL_REGISTRY_*` 环境变量规则；
 `--optimizer-command` 可重复（依次对应 `skill-opt` 与 `skillopt-sleep`），使用 `shlex.split`
 在启动时解析为 argv，模型输入不能影响命令。stdin 关闭即退出（退出码 0），stdout 不打印 traceback。
+`skill_optimize` 的 `task_set` 默认必须位于 `--skills-root` 内；可用可重复的 `--task-set-root DIR`
+显式增加额外白名单根目录（默认仍拒绝根外路径）。
 
 ### 只读工具（始终注册）
 
@@ -80,10 +82,25 @@ uv run skill-registry mcp serve \
 | --- | --- | --- |
 | `--enable-propose` | `skill_propose_candidate` | 全量 `parse_skill_bundle` 校验后 `import_skill`，只产生 pending candidate（`origin=human`，`proposed_by=mcp:<clientInfo.name>`），记录 `skill.imported`（`source="mcp"`）；校验失败返回 `isError` + findings，不落库 |
 | `--enable-propose` | `skill_pending_list` | 只读列出 skill/workflow 待审候选 |
-| `--enable-optimize` + `--optimizer-command` | `skill_optimize` | 调用启动时固定的 `SubprocessOptimizer` wrapper，写实验账本、pending candidate 与 `optimizer.proposed` 事件；`task_set` 解析后必须落在 `--skills-root` 内 |
+| `--enable-optimize` + `--optimizer-command` | `skill_optimize` | 调用启动时固定的 `SubprocessOptimizer` wrapper，写实验账本、pending candidate 与 `optimizer.proposed` 事件；`task_set` 解析后必须落在 `--skills-root` 或 `--task-set-root` 白名单内 |
 
 审批仍只能通过操作员 CLI（`approve` / `evolution decide`）或既有 automation 策略。
 MCP 提案沿用 `RevisionOrigin.HUMAN`，审计通过 `proposed_by="mcp:<client>"` 与事件 `source="mcp"` 区分。
+
+### 治理审计报告（MCP / ACP）
+
+```bash
+uv run skill-registry mcp governance-report \
+  --skills-root ~/.agents/skills --database .skill-registry/registry.db \
+  --event-log ~/.agents/skills/.skill-registry.jsonl --output governance.json
+```
+
+只读输出 `InteropGovernanceReport`：`proposals[]`（pending/rejected/released 及
+`origin`/`proposed_by`/reviewer/reason/decided_at）、`releases[]`（release history 与 current 标记）、
+`event_sources`/`mcp_event_counts` 统计，以及 `governance_violations`。检测到 MCP source 发出
+`candidate.promoted`/`candidate.rejected`/`release.rolled_back`/`skill.retired`/`merge.completed`/
+`split.completed` 等非授权写事件，或 `proposed_by=mcp:*` 的候选 `origin != human` 时列入 violations。
+缺失 registry 返回空集合且不创建 DB；损坏 DB 非零退出。
 
 ### 资源面
 
@@ -217,6 +234,21 @@ stdout（单 JSON 对象，退出码 0）：
 非零退出、超时、非 JSON、非对象或字段不合法（`quality` 不在 0..1 等）均抛 `HarnessError`，replay 中止。
 Python 侧契约：`GraderRequest` / `GraderVerdict`。
 
+### 多 grader 聚合
+
+ACP 模式支持重复传入 `--grader-command`（`MultiGrader`）：
+
+```bash
+uv run skill-registry evaluate ... --harness-protocol acp \
+  --grader-command "python grader-a.py" \
+  --grader-command "python grader-b.py"
+```
+
+- 每个 grader 都收到同一 `GraderRequest`；任一 grader 进程失败/超时/非法输出即中止 replay。
+- 聚合规则：`success = all(success)`；`quality` 为算术平均；`regression` /
+  `safety_violation` 任一为真则真；`cost_usd` 为所有非空成本之和（全空则 `None`）；
+  `reason` 合并为 `grader-1: ...; grader-2: ...`。
+
 ## OTel 导出（OTLP/JSON）
 
 OTel 只导出，不替代本地账本；OTel GenAI semconv 当前为 Development，本实现 pin 到 `1.46.0` 线，
@@ -234,6 +266,11 @@ uv run skill-registry export-otel --source evaluation \
   --output traces.json [--skill-name NAME] [--harness-id ID] \
   [--trace-dir .skill-registry/traces] [--include-payload]
 
+# 指标 -> OTLP/JSON（可只用事件账本、评估记录或两者同时）
+uv run skill-registry export-otel --source metrics \
+  --event-log ~/.agents/skills/.skill-registry.jsonl \
+  --records-dir .skill-registry/records --output metrics.json
+
 # 可选：stdlib urllib POST 到 OTLP/HTTP JSON 接收端
 uv run skill-registry export-otel --source events \
   --event-log ~/.agents/skills/.skill-registry.jsonl \
@@ -242,6 +279,16 @@ uv run skill-registry export-otel --source events \
 
 - `--source events` 的 `--event-log` 可省略，默认按 `SKILL_REGISTRY_EVENTS` 或
   `--skills-root/.skill-registry.jsonl` 解析；`SKILL_REGISTRY_EVENTS=off` 时非零退出并提示禁用。
+- `--source metrics` 至少需要 `--event-log` 或 `--records-dir` 之一；输出
+  `ExportMetricsServiceRequest`（`resourceMetrics`/`scopeMetrics`/`metrics`）：
+  - 事件指标（cumulative sum）：`skill_registry.skill.reads`、`skill_registry.skill.searches`、
+    `skill_registry.lifecycle.events`，按 skill/source/event 维度聚合，时间取事件最小/最大值；
+  - 评估指标：`skill_registry.eval.quality`（gauge 均值）、`skill_registry.eval.success_rate`
+    （gauge）、`skill_registry.eval.requests`（sum）、`skill_registry.eval.cost_usd`（sum），
+    按 model/config/task_set/evaluator/agent（及可用时 skill.name）分组；
+  - 默认脱敏：不导出 detail/query/cwd/prompt/final_text；重复导出字节稳定。
+- semconv 版本策略：`--semconv-version` 默认且当前唯一支持 `1.46.0`（Development 线，实验性映射），
+  不支持版本在校验阶段报错；升级需同步更新映射、golden fixtures 与文档，不静默改属性名。
 - 输出：每个输入项一个 `ExportTraceServiceRequest` JSON 批次。`.json` 后缀写单文件 JSON 数组，其余写 JSONL；
   `--output -` 写 stdout。
 - 映射：

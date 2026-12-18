@@ -111,6 +111,7 @@ class ToolContext:
     event_log: Path | None = None
     shared_ledger: Path | None = None
     enable_propose: bool = False
+    task_set_roots: tuple[Path, ...] = ()
     optimizer_commands: tuple[tuple[str, ...], ...] = ()
     optimizer_timeout: float = 600.0
     client_name: str | None = None
@@ -1023,15 +1024,39 @@ def _resolve_task_set(ctx: ToolContext, raw: str | None) -> TaskSet | None:
     if raw is None:
         return None
     root = ctx.skills_root.expanduser().resolve()
+    allowed_roots = (
+        root,
+        *(path.expanduser().resolve() for path in ctx.task_set_roots),
+    )
     candidate = Path(raw).expanduser()
-    if not candidate.is_absolute():
-        candidate = Path.cwd() / candidate
-        if not candidate.resolve().is_relative_to(root):
-            candidate = root / raw
-    resolved = candidate.resolve()
-    if not resolved.is_relative_to(root):
+    resolved: Path | None
+    if candidate.is_absolute():
+        resolved = candidate.resolve()
+    else:
+        resolved_candidates = [
+            Path.cwd() / candidate,
+            *(allowed / candidate for allowed in allowed_roots),
+        ]
+        resolved = next(
+            (
+                item.resolve()
+                for item in resolved_candidates
+                if any(
+                    item.resolve().is_relative_to(allowed)
+                    for allowed in allowed_roots
+                )
+            ),
+            None,
+        )
+    if resolved is None:
         raise ToolError(
-            f"task_set {raw!r} must be inside skills root {root}"
+            f"task_set {raw!r} must be inside an allowed task-set root"
+        )
+    if not any(
+        resolved.is_relative_to(allowed) for allowed in allowed_roots
+    ):
+        raise ToolError(
+            f"task_set {raw!r} must be inside an allowed task-set root"
         )
     try:
         return load_task_set(resolved)

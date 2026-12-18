@@ -838,6 +838,8 @@ def test_mcp_cli_serve_in_process_uses_default_skills_root(
                 "serve",
                 "--event-log",
                 str(tmp_path / "events.jsonl"),
+                "--task-set-root",
+                str(tmp_path),
             ]
         )
         == 0

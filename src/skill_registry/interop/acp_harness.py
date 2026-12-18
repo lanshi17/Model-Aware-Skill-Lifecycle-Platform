@@ -20,7 +20,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from pydantic import (
     BaseModel,
@@ -88,6 +88,12 @@ class GraderVerdict(BaseModel):
     safety_violation: bool = False
     cost_usd: float | None = Field(default=None, ge=0)
     reason: str | None = None
+
+
+class GraderLike(Protocol):
+    """Contract shared by single and aggregated ACP graders."""
+
+    def grade(self, request: GraderRequest) -> GraderVerdict: ...
 
 
 class Grader:
@@ -163,6 +169,52 @@ class Grader:
                 f"grader verdict for task {request.request.task_id!r} "
                 f"is invalid: {exc}"
             ) from exc
+
+
+def _aggregate_verdicts(verdicts: Sequence[GraderVerdict]) -> GraderVerdict:
+    costs = [
+        verdict.cost_usd
+        for verdict in verdicts
+        if verdict.cost_usd is not None
+    ]
+    reasons = [
+        f"grader-{index}: {verdict.reason}"
+        for index, verdict in enumerate(verdicts, start=1)
+        if verdict.reason
+    ]
+    return GraderVerdict(
+        success=all(verdict.success for verdict in verdicts),
+        quality=sum(verdict.quality for verdict in verdicts) / len(verdicts),
+        regression=any(verdict.regression for verdict in verdicts),
+        safety_violation=any(
+            verdict.safety_violation for verdict in verdicts
+        ),
+        cost_usd=sum(costs) if costs else None,
+        reason="; ".join(reasons) if reasons else None,
+    )
+
+
+class MultiGrader:
+    """Aggregate several grader subprocesses into one conservative verdict.
+
+    ``success`` requires every grader to pass; ``quality`` is the arithmetic
+    mean; regression/safety flags are OR-ed; costs are summed when any grader
+    reports one. A failure in any grader aborts the verdict with HarnessError.
+    """
+
+    def __init__(self, graders: Sequence[GraderLike]) -> None:
+        if not graders:
+            raise ValueError("MultiGrader requires at least one grader")
+        self._graders = tuple(graders)
+
+    @property
+    def graders(self) -> tuple[GraderLike, ...]:
+        return self._graders
+
+    def grade(self, request: GraderRequest) -> GraderVerdict:
+        return _aggregate_verdicts(
+            [grader.grade(request) for grader in self._graders]
+        )
 
 
 def _truncate_utf8(text: str, limit: int) -> str:
@@ -586,7 +638,7 @@ class AcpHarness:
         harness_id: str | None = None,
         timeout_seconds: float = 600,
         working_directory: Path | None = None,
-        grader: Grader | None = None,
+        grader: GraderLike | None = None,
         permission_policy: PermissionPolicy = PermissionPolicy.DENY,
     ) -> None:
         if not command or not all(part.strip() for part in command):

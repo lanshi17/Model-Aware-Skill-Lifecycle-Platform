@@ -107,6 +107,36 @@ def _assert_batch_schema(batch: dict[str, Any]) -> None:
         _assert_span_schema(span)
 
 
+def _assert_metrics_batch_schema(batch: dict[str, Any]) -> None:
+    resources = batch["resourceMetrics"]
+    assert len(resources) == 1
+    resource = resources[0]
+    attrs = resource["resource"]["attributes"]
+    values = {
+        item["key"]: item["value"].get("stringValue") for item in attrs
+    }
+    assert values["service.name"] == "skill-registry"
+    assert values["skill_registry.semconv_version"] == "1.46.0"
+    scopes = resource["scopeMetrics"]
+    assert len(scopes) == 1
+    assert scopes[0]["scope"]["name"] == "skill_registry.interop.otel"
+    assert scopes[0]["metrics"]
+    for metric in scopes[0]["metrics"]:
+        assert set(metric) >= {"name", "unit", "description"}
+        assert ("sum" in metric) != ("gauge" in metric)
+        payload = metric.get("sum") or metric.get("gauge")
+        assert isinstance(payload, dict)
+        if "sum" in metric:
+            assert payload["aggregationTemporality"] == 2
+            assert payload["isMonotonic"] is True
+        assert payload["dataPoints"]
+        for point in payload["dataPoints"]:
+            assert isinstance(point["attributes"], list)
+            assert point["startTimeUnixNano"].isdigit()
+            assert point["timeUnixNano"].isdigit()
+            assert ("asInt" in point) != ("asDouble" in point)
+
+
 def _write_event_log(tmp_path: Path) -> Path:
     path = tmp_path / "events.jsonl"
     ledger = EventLedger(path)
@@ -363,6 +393,154 @@ def test_trace_usage_shape_boundaries(tmp_path: Path) -> None:
     )
     assert attrs["gen_ai.usage.input_tokens"] == 5
     assert attrs["gen_ai.usage.output_tokens"] == 2
+
+
+def test_metrics_export_events_evaluation_schema_and_stability(
+    tmp_path: Path,
+) -> None:
+    event_log = _write_event_log(tmp_path)
+    records_dir = tmp_path / "metric-records"
+    output = tmp_path / "metrics.json"
+    write_case_records(
+        {RunConfig.NEW_CORE_ADAPTER: (_record("c1"),)},
+        records_dir,
+        run_id="run-1",
+        metadata={
+            "skill_name": "medical-literature",
+            "harness_id": "fake-harness",
+        },
+    )
+    result = export_otel(
+        OtelExportRequest(
+            source="metrics",
+            event_log=event_log,
+            records_dir=records_dir,
+            run_id="run-1",
+            output=output,
+        )
+    )
+    assert result.source == "metrics"
+    assert result.batches == 2
+    assert result.metric_points > 0
+    assert result.spans == 0
+    text = output.read_text(encoding="utf-8")
+    assert "secret detail" not in text
+    assert "secret query" not in text
+    assert "promoted secret" not in text
+    assert "/secret/cwd" not in text
+    batches = json.loads(text)
+    for batch in batches:
+        _assert_metrics_batch_schema(batch)
+    event_metrics = {
+        metric["name"]: metric
+        for metric in batches[0]["resourceMetrics"][0]["scopeMetrics"][0][
+            "metrics"
+        ]
+    }
+    assert set(event_metrics) == {
+        "skill_registry.skill.reads",
+        "skill_registry.skill.searches",
+        "skill_registry.lifecycle.events",
+    }
+    read_points = event_metrics["skill_registry.skill.reads"]["sum"][
+        "dataPoints"
+    ]
+    assert read_points[0]["asInt"] == "1"
+    search_points = event_metrics["skill_registry.skill.searches"]["sum"][
+        "dataPoints"
+    ]
+    assert search_points[0]["asInt"] == "1"
+    eval_metrics = {
+        metric["name"]: metric
+        for metric in batches[1]["resourceMetrics"][0]["scopeMetrics"][0][
+            "metrics"
+        ]
+    }
+    assert set(eval_metrics) == {
+        "skill_registry.eval.quality",
+        "skill_registry.eval.success_rate",
+        "skill_registry.eval.requests",
+        "skill_registry.eval.cost_usd",
+    }
+    quality_point = eval_metrics["skill_registry.eval.quality"]["gauge"][
+        "dataPoints"
+    ][0]
+    assert quality_point["asDouble"] == pytest.approx(0.8)
+    quality_attrs = {
+        item["key"]: next(iter(item["value"].values()))
+        for item in quality_point["attributes"]
+    }
+    assert quality_attrs["gen_ai.agent.name"] == "fake-harness"
+    assert quality_attrs["skill_registry.skill.name"] == "medical-literature"
+    assert eval_metrics["skill_registry.eval.requests"]["sum"][
+        "dataPoints"
+    ][0]["asInt"] == "1"
+    second = tmp_path / "metrics-2.json"
+    export_otel(
+        OtelExportRequest(
+            source="metrics",
+            event_log=event_log,
+            records_dir=records_dir,
+            run_id="run-1",
+            output=second,
+        )
+    )
+    assert second.read_text(encoding="utf-8") == text
+
+
+def test_metrics_export_cli_boundaries_and_semconv_policy(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    event_log = _write_event_log(tmp_path)
+    output = tmp_path / "metrics-cli.jsonl"
+    assert (
+        main(
+            [
+                "export-otel",
+                "--source",
+                "metrics",
+                "--event-log",
+                str(event_log),
+                "--output",
+                str(output),
+            ]
+        )
+        == 0
+    )
+    batch = json.loads(output.read_text(encoding="utf-8").splitlines()[0])
+    _assert_metrics_batch_schema(batch)
+    assert (
+        main(
+            [
+                "export-otel",
+                "--source",
+                "events",
+                "--event-log",
+                str(event_log),
+                "--semconv-version",
+                "2.0.0",
+                "--output",
+                str(output),
+            ]
+        )
+        == 1
+    )
+    assert "unsupported GenAI semconv version" in capsys.readouterr().err
+    assert (
+        main(
+            [
+                "export-otel",
+                "--source",
+                "metrics",
+                "--output",
+                str(output),
+            ]
+        )
+        == 1
+    )
+    assert "requires --event-log and/or --records-dir" in (
+        capsys.readouterr().err
+    )
 
 
 def test_events_include_payload_since_json_and_stdout(

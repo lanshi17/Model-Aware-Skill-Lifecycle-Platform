@@ -884,6 +884,37 @@ def test_skill_optimize_validation_and_failure(tmp_path: Path) -> None:
     assert failed.experiment_id
 
 
+def test_skill_optimize_configured_task_set_roots_whitelist(
+    tmp_path: Path,
+) -> None:
+    ctx = _seed_skill(tmp_path)
+    outside = tmp_path / "outside-root"
+    outside.mkdir()
+    task_set = _task_set(outside)
+    failing = _write_script(
+        tmp_path, "failing-root.py", _optimizer_source(succeed=False)
+    )
+    ctx.optimizer_commands = (failing,)
+    surface = build_surface(ctx)
+    with pytest.raises(ToolError):
+        surface.call(
+            "skill_optimize",
+            {"name": "alpha", "task_set": str(task_set)},
+        )
+    ctx.task_set_roots = (outside,)
+    result = surface.call(
+        "skill_optimize",
+        {"name": "alpha", "task_set": str(task_set)},
+    )
+    assert result.status == "failed"
+    missing = outside / "evals" / "missing"
+    with pytest.raises(ToolError):
+        surface.call(
+            "skill_optimize",
+            {"name": "alpha", "task_set": str(missing)},
+        )
+
+
 def test_resources_list_templates_and_read(tmp_path: Path) -> None:
     ctx = _seed_skill(tmp_path)
     pending = _write_skill(ctx.skills_root, "pending")

@@ -88,6 +88,7 @@ from skill_registry.installed import (
 from skill_registry.interop.acp_harness import (
     AcpHarness,
     Grader,
+    MultiGrader,
     PermissionPolicy,
 )
 from skill_registry.library_bootstrap import install_library_bootstrap
@@ -2150,17 +2151,31 @@ def _evaluation_harness(
         raise ExecutionError("--grader-timeout must be positive")
     try:
         agent_command = shlex.split(args.harness_command)
-        grader_command = shlex.split(args.grader_command)
     except ValueError as exc:
         raise ExecutionError(f"invalid command: {exc}") from exc
     if not agent_command or not all(part.strip() for part in agent_command):
         raise ExecutionError("invalid command: empty harness command")
-    if not grader_command or not all(part.strip() for part in grader_command):
-        raise ExecutionError("invalid command: empty grader command")
-    grader = Grader(
-        grader_command,
-        timeout_seconds=grader_timeout,
-        working_directory=args.harness_cwd,
+    raw_commands = args.grader_command
+    commands = [raw_commands] if isinstance(raw_commands, str) else raw_commands
+    graders: list[Grader] = []
+    for raw_command in commands:
+        try:
+            grader_command = shlex.split(raw_command)
+        except ValueError as exc:
+            raise ExecutionError(f"invalid command: {exc}") from exc
+        if not grader_command or not all(
+            part.strip() for part in grader_command
+        ):
+            raise ExecutionError("invalid command: empty grader command")
+        graders.append(
+            Grader(
+                grader_command,
+                timeout_seconds=grader_timeout,
+                working_directory=args.harness_cwd,
+            )
+        )
+    grader: Grader | MultiGrader = (
+        graders[0] if len(graders) == 1 else MultiGrader(graders)
     )
     return AcpHarness(
         agent_command,
@@ -3101,7 +3116,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     evaluate.add_argument(
         "--grader-command",
-        help="ACP mode grader command (required with --harness-protocol acp)",
+        action="append",
+        help=(
+            "ACP mode grader command (required with --harness-protocol acp; "
+            "repeat to aggregate multiple graders)"
+        ),
     )
     evaluate.add_argument(
         "--grader-timeout",

@@ -17,6 +17,7 @@ from skill_registry.interop.acp_harness import (
     Grader,
     GraderRequest,
     GraderVerdict,
+    MultiGrader,
     PermissionPolicy,
 )
 
@@ -102,6 +103,69 @@ def test_grader_subprocess_contract_and_errors(tmp_path: Path) -> None:
                 "import json; print(json.dumps({'success': True, 'quality': 2}))",
             )
         ).grade(request)
+
+
+def test_multi_grader_aggregation_contract(tmp_path: Path) -> None:
+    with pytest.raises(ValueError):
+        MultiGrader([])
+    request = GraderRequest.model_validate(
+        {
+            "request": _request(tmp_path).model_dump(mode="json"),
+            "acp": {
+                "stop_reason": "end_turn",
+                "final_text": "done",
+                "tool_calls": [],
+                "usage": {},
+                "duration_ms": 5,
+            },
+        }
+    )
+
+    class _Dummy:
+        def __init__(self, verdict: GraderVerdict) -> None:
+            self._verdict = verdict
+            self.calls = 0
+
+        def grade(self, request: GraderRequest) -> GraderVerdict:
+            del request
+            self.calls += 1
+            return self._verdict
+
+    first = _Dummy(
+        GraderVerdict(
+            success=True,
+            quality=0.9,
+            cost_usd=0.02,
+            reason="first",
+        )
+    )
+    second = _Dummy(
+        GraderVerdict(
+            success=False,
+            quality=0.5,
+            regression=True,
+            safety_violation=True,
+            cost_usd=0.03,
+            reason="second",
+        )
+    )
+    combined = MultiGrader((first, second)).grade(request)
+    assert first.calls == 1 and second.calls == 1
+    assert combined.success is False
+    assert combined.quality == pytest.approx(0.7)
+    assert combined.regression is True
+    assert combined.safety_violation is True
+    assert combined.cost_usd == pytest.approx(0.05)
+    assert combined.reason == "grader-1: first; grader-2: second"
+    assert MultiGrader((first,)).graders == (first,)
+    no_cost = MultiGrader(
+        (
+            _Dummy(GraderVerdict(success=True, quality=1.0)),
+            _Dummy(GraderVerdict(success=True, quality=1.0)),
+        )
+    ).grade(request)
+    assert no_cost.cost_usd is None
+    assert no_cost.reason is None
 
 
 def test_acp_harness_configuration_guards(tmp_path: Path) -> None:
@@ -746,3 +810,50 @@ def test_evaluate_protocol_argument_validation(
         == 1
     )
     assert "invalid command" in capsys.readouterr().err
+
+
+def test_evaluate_acp_repeated_grader_commands_aggregate(
+    tmp_path: Path,
+) -> None:
+    base = _base_evaluate_args(tmp_path)
+    second_grader = tmp_path / "second_grader.py"
+    second_grader.write_text(
+        "import json, sys\n"
+        "json.load(sys.stdin)\n"
+        "print(json.dumps({\n"
+        "  'success': True, 'quality': 0.5, 'cost_usd': 0.03,\n"
+        "  'reason': 'second grader'\n"
+        "}))\n",
+        encoding="utf-8",
+    )
+    records_dir = tmp_path / "records"
+    assert (
+        main(
+            [
+                *base,
+                "--harness-protocol",
+                "acp",
+                "--harness-command",
+                f"{sys.executable} {_AGENT} --mode normal",
+                "--harness-id",
+                "fake-acp",
+                "--grader-command",
+                f"{sys.executable} {_GRADER}",
+                "--grader-command",
+                f"{sys.executable} {second_grader}",
+                "--records-dir",
+                str(records_dir),
+                "--run-id",
+                "multi-grader",
+            ]
+        )
+        == 0
+    )
+    rows = [
+        json.loads(line)
+        for line in (
+            records_dir / "multi-grader" / "new-model+core-adapter.jsonl"
+        ).read_text(encoding="utf-8").splitlines()
+    ]
+    assert rows[0]["quality"] == pytest.approx(0.7)
+    assert rows[0]["cost_usd"] == pytest.approx(0.05)
