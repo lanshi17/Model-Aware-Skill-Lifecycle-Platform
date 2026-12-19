@@ -38,6 +38,7 @@ class EventKind(StrEnum):
     SKILL_IMPORTED = "skill.imported"
     SKILL_IMPORT_FAILED = "skill.import_failed"
     WORKFLOW_IMPORTED = "workflow.imported"
+    PROMPT_IMPORTED = "prompt.imported"
     CANDIDATE_PROMOTED = "candidate.promoted"
     CANDIDATE_REJECTED = "candidate.rejected"
     RELEASE_ROLLED_BACK = "release.rolled_back"

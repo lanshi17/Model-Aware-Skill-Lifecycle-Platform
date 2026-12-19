@@ -17,7 +17,9 @@ def _is_ignored_file(path: Path, relative: str) -> bool:
     )
 
 
-def _read_skill_files(base: Path) -> dict[str, str | bytes]:
+def _read_bundle_files(
+    base: Path, prefix: str
+) -> dict[str, str | bytes]:
     files: dict[str, str | bytes] = {}
     for path in sorted(base.rglob("*")):
         if not path.is_file():
@@ -25,8 +27,15 @@ def _read_skill_files(base: Path) -> dict[str, str | bytes]:
         relative = path.relative_to(base).as_posix()
         if _is_ignored_file(path, relative):
             continue
-        files[f"skills/{base.name}/{relative}"] = path.read_bytes()
+        files[f"{prefix}/{base.name}/{relative}"] = path.read_bytes()
     return files
+
+
+def _load_directory(path: Path, prefix: str, label: str) -> dict[str, str | bytes]:
+    base = path.resolve()
+    if not base.is_dir():
+        raise FileNotFoundError(f"{label} directory not found: {path}")
+    return _read_bundle_files(base, prefix)
 
 
 def load_skill_directory(skill_dir: Path) -> dict[str, str | bytes]:
@@ -35,7 +44,9 @@ def load_skill_directory(skill_dir: Path) -> dict[str, str | bytes]:
     Cache and OS noise directories/files are skipped so installed-skill hashes
     stay stable when Python or the filesystem writes them.
     """
-    base = skill_dir.resolve()
-    if not base.is_dir():
-        raise FileNotFoundError(f"skill directory not found: {skill_dir}")
-    return _read_skill_files(base)
+    return _load_directory(skill_dir, "skills", "skill")
+
+
+def load_prompt_directory(prompt_dir: Path) -> dict[str, str | bytes]:
+    """Read every file under prompt_dir, keyed as prompts/<dir-name>/<relative>."""
+    return _load_directory(prompt_dir, "prompts", "prompt")

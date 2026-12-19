@@ -7,7 +7,7 @@
 
 | 层级 | 组件 | 平台职责 |
 | --- | --- | --- |
-| Layer 1 | Skill Manager / Workflow Manager / Model Manager / Adapter Resolver | 版本、审批、发布、回滚、merge/split、Core + Adapter 解析 |
+| Layer 1 | Skill Manager / Workflow Manager / Prompt Manager / Model Manager / Adapter Resolver | 版本、审批、发布、回滚、merge/split、Prompt bundle、Core + Adapter 解析 |
 | Layer 1 | Evolution Orchestrator | 调用 AgentOpt 外部适配器，持久化实验，执行审批门禁与发布 |
 | Layer 2 | SkillLens / SkillOpt / Resource2Skill / EvalOpt | 源码通过 git submodule 固定在 `third_party/microsoft-agentopt/`；通过 stdin/stdout JSON 协议调用外部 wrapper |
 | Layer 2 | SkillOpt-Sleep / FreeHand | SkillOpt-Sleep 位于 `third_party/microsoft-agentopt/SkillOpt`；FreeHand 单独子模块；EnvOpt 子模块已内置但暂不接入主链路 |
@@ -136,10 +136,24 @@ skill-registry evolution optimize-evaluator \
   --evaluator-spec evaluator-spec.json \
   --evalopt-command "python evalopt_wrapper.py" --json
 
+# 已由外部（如 dsh-pi）生成的提案：直接暂存为 pending experiment
+skill-registry evolution stage medical-literature \
+  --kind skill --files-dir path/to/candidate \
+  --rationale "Raise quality." --optimizer-id dsh-pi-evolution --json
+
+# Prompt / 系统提示词资产（prompts/<name>/PROMPT.md）
+skill-registry prompt import path/to/persona --version 0.1.0 \
+  --approve --reviewer reviewer
+skill-registry prompt files persona --json
+skill-registry prompt rollback persona --to 0.1.0 --reviewer reviewer
+
 # 实验查询与独立审批
 skill-registry evolution list --json
 skill-registry evolution show <experiment-id> --json
 skill-registry evolution decide <experiment-id> --reviewer reviewer --reason "approved"
+
+# 人工审批后回填技能内容到技能库（不触发自动审批）
+skill-registry materialize medical-literature --skills-root ~/.agents/skills --json
 ```
 
 `evolution decide` 与 `approve` 一样记录 reviewer 与理由；外部适配器失败时实验记录为 `failed`，

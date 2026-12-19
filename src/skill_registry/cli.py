@@ -104,6 +104,12 @@ from skill_registry.optimization import (
     SubprocessOptimizer,
     WorkflowOptimizationOutcome,
 )
+from skill_registry.prompt_service import (
+    PromptImportResult,
+    PromptNotFoundError,
+    PromptService,
+    PromptServiceError,
+)
 from skill_registry.review import diff_versions, render_diff
 from skill_registry.routing import SkillRouteHit, VisibilityMode, search_skills
 from skill_registry.service import (
@@ -117,13 +123,15 @@ from skill_registry.spec.bundle import (
     build_skill_definition,
     parse_skill_bundle,
 )
-from skill_registry.spec.filesystem import load_skill_directory
+from skill_registry.spec.filesystem import load_prompt_directory, load_skill_directory
+from skill_registry.spec.prompt import parse_prompt_bundle
 from skill_registry.spec.workflow import (
     load_workflow_path,
     parse_workflow_bundle,
 )
 from skill_registry.storage.git import GitContentStore
 from skill_registry.storage.records import (
+    PromptRecord,
     RecordStatus,
     SkillRecord,
     WorkflowRecord,
@@ -195,6 +203,14 @@ def _open_workflow_service(
 ) -> Iterator[WorkflowService]:
     with _open_platform(repo, database) as (store, registry):
         yield WorkflowService(store, registry)
+
+
+@contextmanager
+def _open_prompt_service(
+    repo: Path, database: Path
+) -> Iterator[PromptService]:
+    with _open_platform(repo, database) as (store, registry):
+        yield PromptService(store, registry)
 
 
 @contextmanager
@@ -1213,9 +1229,21 @@ def _workflow_import_approval(
     )
 
 
+def _prompt_import_approval(
+    args: argparse.Namespace, asset_name: str
+) -> ApprovalDecision | None:
+    if not args.approve:
+        return None
+    if not args.reviewer:
+        raise PromptServiceError("--reviewer is required with --approve")
+    return _build_import_approval(
+        args, asset_kind=AssetKind.PROMPT, asset_name=asset_name
+    )
+
+
 def _emit_import_events(
     args: argparse.Namespace,
-    result: ImportResult | WorkflowImportResult,
+    result: ImportResult | WorkflowImportResult | PromptImportResult,
     *,
     imported_event: EventKind,
     asset_kind: str,
@@ -1253,7 +1281,7 @@ def _emit_import_events(
 
 
 def _print_import_outcome(
-    result: ImportResult | WorkflowImportResult, version: str
+    result: ImportResult | WorkflowImportResult | PromptImportResult, version: str
 ) -> None:
     print(
         f"{result.status}: {result.record.name}@{version} "
@@ -1387,8 +1415,68 @@ def _model_delete(args: argparse.Namespace) -> int:
     return 0
 
 
+def _files(args: argparse.Namespace) -> int:
+    kind = AssetKind(args.kind)
+    with _open_platform(args.repo, args.database) as (store, registry):
+        record: SkillRecord | WorkflowRecord | PromptRecord | None
+        if kind is AssetKind.SKILL:
+            record = registry.get_skill(args.name)
+        elif kind is AssetKind.WORKFLOW:
+            record = registry.get_workflow(args.name)
+        else:
+            record = registry.get_prompt(args.name)
+        if record is None:
+            if kind is AssetKind.SKILL:
+                raise SkillNotFoundError(f"skill {args.name!r} is not registered")
+            if kind is AssetKind.WORKFLOW:
+                raise LifecycleError(
+                    f"workflow {args.name!r} is not registered"
+                )
+            raise PromptNotFoundError(f"prompt {args.name!r} is not registered")
+        revision = record.release.current
+        if args.version is not None:
+            revision = next(
+                (item for item in record.release.history if item.version == args.version),
+                None,
+            )
+        if revision is None:
+            raise LifecycleError(
+                f"{kind.value} {args.name!r} has no released version"
+                + ("" if args.version is None else f" {args.version!r}")
+            )
+        raw = store.read_revision(revision.content_ref)
+    prefix = f"{kind.directory}/{args.name}/"
+    output: dict[str, str] = {}
+    for path, data in sorted(raw.items()):
+        relative = path[len(prefix) :] if path.startswith(prefix) else path
+        try:
+            output[relative] = (
+                data if isinstance(data, str) else data.decode("utf-8")
+            )
+        except UnicodeDecodeError as exc:
+            raise LifecycleError(f"file {path!r} is not valid UTF-8") from exc
+    print(
+        json.dumps(
+            {
+                "name": args.name,
+                "asset_kind": kind.value,
+                "version": revision.version,
+                "files": output,
+            },
+            indent=2,
+            sort_keys=True,
+        )
+    )
+    return 0
+
+
 def _diff(args: argparse.Namespace) -> int:
-    kind = AssetKind.SKILL if args.kind == "skill" else AssetKind.WORKFLOW
+    if args.kind == "skill":
+        kind = AssetKind.SKILL
+    elif args.kind == "workflow":
+        kind = AssetKind.WORKFLOW
+    else:
+        kind = AssetKind.PROMPT
     store = GitContentStore(args.repo)
     store.init()
     diffs = diff_versions(
@@ -1452,7 +1540,7 @@ def _decision_verdict(args: argparse.Namespace) -> ValidationOutcome:
 
 
 def _decision_outcome(
-    record: SkillRecord | WorkflowRecord,
+    record: SkillRecord | WorkflowRecord | PromptRecord,
     version: str,
 ) -> str:
     current = record.release.current
@@ -1463,7 +1551,7 @@ def _decision_outcome(
 
 def _emit_decision_event(
     args: argparse.Namespace,
-    record: SkillRecord | WorkflowRecord,
+    record: SkillRecord | WorkflowRecord | PromptRecord,
     *,
     asset_kind: str,
 ) -> None:
@@ -1724,6 +1812,183 @@ def _workflow_rollback(args: argparse.Namespace) -> int:
         f"(current {current_version}; rollbacks {len(record.release.rollbacks)})"
     )
     return 0
+
+
+def _prompt_import(args: argparse.Namespace) -> int:
+    files = load_prompt_directory(args.prompt_dir)
+    parsed = parse_prompt_bundle(files)
+    approval = _prompt_import_approval(args, parsed.name)
+    with _open_prompt_service(args.repo, args.database) as service:
+        result = service.import_prompt(
+            files,
+            version=args.version,
+            message=args.message,
+            approval=approval,
+            proposed_by=args.proposed_by,
+        )
+    _emit_import_events(
+        args,
+        result,
+        imported_event=EventKind.PROMPT_IMPORTED,
+        asset_kind="prompt",
+        detail=f"import prompt {result.record.name}@{args.version}",
+    )
+    _print_import_outcome(result, args.version)
+    return 0
+
+
+def _prompt_list(args: argparse.Namespace) -> int:
+    with _open_registry(args.database) as registry:
+        records = registry.list_prompts()
+    if not records:
+        print("no prompts registered")
+        return 0
+    for record in records:
+        current = record.release.current
+        pending = ",".join(item.version for item in record.candidates) or "-"
+        print(
+            f"{record.name}\t"
+            f"{'-' if current is None else current.version}\tpending:{pending}"
+        )
+    return 0
+
+
+def _prompt_show(args: argparse.Namespace) -> int:
+    with _open_registry(args.database) as registry:
+        record = registry.get_prompt(args.name)
+    if record is None:
+        raise PromptNotFoundError(f"prompt {args.name!r} is not registered")
+    print(record.model_dump_json(indent=2))
+    return 0
+
+
+def _prompt_approve(args: argparse.Namespace) -> int:
+    verdict = _decision_verdict(args)
+    with _open_prompt_service(args.repo, args.database) as service:
+        record = service.decide_prompt(
+            args.name,
+            args.version,
+            reviewer=args.reviewer,
+            approval=verdict,
+            rationale=args.reason,
+        )
+    _emit_decision_event(args, record, asset_kind="prompt")
+    return 0
+
+
+def _prompt_rollback(args: argparse.Namespace) -> int:
+    with _open_prompt_service(args.repo, args.database) as service:
+        record = service.rollback_prompt(
+            args.name,
+            args.to,
+            reviewer=args.reviewer,
+            reason=args.reason,
+        )
+    last_rollback = record.release.rollbacks[-1] if record.release.rollbacks else None
+    _emit_event(
+        EventKind.RELEASE_ROLLED_BACK,
+        record.name,
+        detail=f"rollback prompt {record.name} to {args.to}",
+        data={
+            "asset_kind": "prompt",
+            "version": args.to,
+            "from_version": None if last_rollback is None else last_rollback.from_version,
+            "reviewer": args.reviewer,
+        },
+    )
+    current = record.release.current
+    current_version = current.version if current is not None else "-"
+    print(
+        f"rolled back: {record.name} -> {args.to} "
+        f"(current {current_version}; rollbacks {len(record.release.rollbacks)})"
+    )
+    return 0
+
+
+def _prompt_files(args: argparse.Namespace) -> int:
+    with _open_prompt_service(args.repo, args.database) as service:
+        version, files = service.read_prompt_files(args.name, args.version)
+    print(
+        json.dumps(
+            {"name": args.name, "version": version, "files": files},
+            indent=2,
+            sort_keys=True,
+        )
+    )
+    return 0
+
+
+def _materialize_skill_event(
+    args: argparse.Namespace,
+    skills_root: Path,
+    record: SkillRecord,
+) -> None:
+    current = record.release.current
+    if current is None:
+        return
+    _emit_event(
+        EventKind.SKILL_CHANGED,
+        record.name,
+        detail=(
+            f"materialized {record.name}@{current.version} "
+            "from released content"
+        ),
+        data={
+            "status": "valid",
+            "path": str(skills_root / record.name),
+            "version": current.version,
+        },
+        skills_root=skills_root,
+        event_log=args.event_log,
+        shared_ledger=args.shared_ledger,
+    )
+
+
+def _materialize(args: argparse.Namespace) -> int:
+    skills_root = _resolved_skills_root(args)
+    from skill_registry.automation import materialize_skill_release
+
+    materialized: list[str] = []
+    unchanged: list[str] = []
+    skipped: list[str] = []
+    errors: list[str] = []
+    with _open_platform(args.repo, args.database) as (store, registry):
+        records = registry.list_skills()
+        if args.name is not None:
+            records = tuple(item for item in records if item.name == args.name)
+            if not records:
+                raise SkillNotFoundError(f"skill {args.name!r} is not registered")
+        for record in records:
+            if record.status is not RecordStatus.ACTIVE or record.release.current is None:
+                skipped.append(record.name)
+                continue
+            try:
+                changed = materialize_skill_release(store, record, skills_root)
+            except (LifecycleError, OSError) as exc:
+                errors.append(f"materialize {record.name}: {exc}")
+                continue
+            if not changed:
+                unchanged.append(record.name)
+                continue
+            materialized.append(record.name)
+            _materialize_skill_event(args, skills_root, record)
+    payload = {
+        "skills_root": str(skills_root),
+        "materialized": materialized,
+        "unchanged": unchanged,
+        "skipped": skipped,
+        "errors": errors,
+    }
+    if args.json:
+        print(json.dumps(payload, indent=2, sort_keys=True))
+    else:
+        print(
+            f"materialized={len(materialized)} unchanged={len(unchanged)} "
+            f"skipped={len(skipped)} errors={len(errors)}"
+        )
+        for error in errors:
+            print(f"materialize error: {error}", file=sys.stderr)
+    return 1 if errors else 0
 
 
 def _load_json_object(path: Path, label: str) -> dict[str, Any]:
@@ -2729,6 +2994,78 @@ def build_parser() -> argparse.ArgumentParser:
     _add_repo_database_arguments(workflow_rollback)
     workflow_rollback.set_defaults(handler=_workflow_rollback)
 
+    prompt_parser = subparsers.add_parser(
+        "prompt", help="manage versioned prompt assets"
+    )
+    prompt_sub = prompt_parser.add_subparsers(
+        dest="prompt_command", required=True
+    )
+    prompt_import = prompt_sub.add_parser(
+        "import", help="import a prompt revision"
+    )
+    prompt_import.add_argument("prompt_dir", type=Path)
+    prompt_import.add_argument("--version", required=True)
+    _add_repo_database_arguments(prompt_import)
+    prompt_import.add_argument("--message")
+    prompt_import.add_argument("--proposed-by", default="human")
+    prompt_import.add_argument("--approve", action="store_true")
+    prompt_import.add_argument("--reviewer")
+    prompt_import.add_argument("--reason")
+    prompt_import.set_defaults(handler=_prompt_import)
+
+    prompt_list = prompt_sub.add_parser(
+        "list", help="list registered prompts"
+    )
+    _add_database_argument(prompt_list)
+    prompt_list.set_defaults(handler=_prompt_list)
+
+    prompt_show = prompt_sub.add_parser(
+        "show", help="print one prompt record as JSON"
+    )
+    prompt_show.add_argument("name")
+    _add_database_argument(prompt_show)
+    prompt_show.set_defaults(handler=_prompt_show)
+
+    prompt_approve = prompt_sub.add_parser(
+        "approve", help="decide a pending prompt candidate"
+    )
+    prompt_approve.add_argument("name")
+    prompt_approve.add_argument("version")
+    prompt_approve.add_argument("--reviewer", required=True)
+    prompt_approve.add_argument("--reject", action="store_true")
+    prompt_approve.add_argument("--reason")
+    _add_repo_database_arguments(prompt_approve)
+    prompt_approve.set_defaults(handler=_prompt_approve)
+
+    prompt_rollback = prompt_sub.add_parser(
+        "rollback", help="move the prompt release pointer to an older version"
+    )
+    prompt_rollback.add_argument("name")
+    prompt_rollback.add_argument("--to", required=True)
+    prompt_rollback.add_argument("--reviewer", required=True)
+    prompt_rollback.add_argument("--reason")
+    _add_repo_database_arguments(prompt_rollback)
+    prompt_rollback.set_defaults(handler=_prompt_rollback)
+
+    prompt_files = prompt_sub.add_parser(
+        "files", help="print one released prompt bundle as JSON"
+    )
+    prompt_files.add_argument("name")
+    prompt_files.add_argument("--version")
+    _add_repo_database_arguments(prompt_files)
+    prompt_files.add_argument("--json", action="store_true")
+    prompt_files.set_defaults(handler=_prompt_files)
+
+    materialize_parser = subparsers.add_parser(
+        "materialize",
+        help="write released skill content into the managed skills root",
+    )
+    materialize_parser.add_argument("name", nargs="?")
+    _add_repo_database_arguments(materialize_parser)
+    _add_events_ledger_arguments(materialize_parser)
+    materialize_parser.add_argument("--json", action="store_true")
+    materialize_parser.set_defaults(handler=_materialize)
+
     diff_parser = subparsers.add_parser(
         "diff", help="review file changes between two asset versions"
     )
@@ -2740,7 +3077,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--to", dest="to_version", required=True, metavar="VERSION"
     )
     diff_parser.add_argument(
-        "--kind", choices=["skill", "workflow"], default="skill"
+        "--kind", choices=["skill", "workflow", "prompt"], default="skill"
     )
     _add_repo_argument(diff_parser)
     diff_parser.set_defaults(handler=_diff)
@@ -3260,6 +3597,18 @@ def build_parser() -> argparse.ArgumentParser:
     show.add_argument("name")
     _add_database_argument(show)
     show.set_defaults(handler=_show)
+
+    files_parser = subparsers.add_parser(
+        "files", help="print one released asset bundle as JSON"
+    )
+    files_parser.add_argument("name")
+    files_parser.add_argument(
+        "--kind", choices=["skill", "workflow", "prompt"], default="skill"
+    )
+    files_parser.add_argument("--version")
+    _add_repo_database_arguments(files_parser)
+    files_parser.add_argument("--json", action="store_true")
+    files_parser.set_defaults(handler=_files)
 
     rollback = subparsers.add_parser(
         "rollback", help="move the release pointer to an older version"

@@ -11,7 +11,7 @@
 | 遥测/反馈 | **OpenTelemetry GenAI semconv**（Development，pin `1.46.0` 线） | 新增 | `skill-registry export-otel`，`interop/otel.py` |
 | 只读发现元数据（P5） | **A2A v1.0 Agent Card** / **MCP Registry `server.json`** | 新增（只读） | `skill-registry mcp agent-card` / `mcp server-json`，`interop/agent_card.py` |
 
-资产格式仍以 Agent Skills（`SKILL.md`）为唯一真相源；MCP 不暴露 prompts，不内置 MCP client，
+Skill 资产格式仍以 Agent Skills（`SKILL.md`）为唯一真相源，Prompt 资产使用独立 bundle（`prompts/<name>/PROMPT.md`）；MCP 不暴露 prompts，不内置 MCP client，
 不监听 HTTP/SSE。A2A Agent Card / MCP Registry `server.json` 作为只读发现元数据实现，
 仍不提供 A2A 任务端点、远程审批或任何发布入口。
 

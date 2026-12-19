@@ -30,7 +30,7 @@ from skill_registry.automation import (
 )
 from skill_registry.domain.errors import LifecycleError
 from skill_registry.domain.model import ModelProfile
-from skill_registry.domain.revision import ValidationOutcome
+from skill_registry.domain.revision import AssetKind, ValidationOutcome
 from skill_registry.events import default_skills_root
 from skill_registry.evolution import (
     EvolutionError,
@@ -40,6 +40,7 @@ from skill_registry.evolution import (
 )
 from skill_registry.execution.models import TaskSet
 from skill_registry.execution.tasksets import load_task_set
+from skill_registry.optimization import OptimizationError, OptimizationProposal
 from skill_registry.runtimes import builtin_runtimes, runtime_by_id
 from skill_registry.storage.experiments import SqliteExperimentStore
 from skill_registry.storage.git import GitContentStore
@@ -200,6 +201,21 @@ def _evolution_optimize(args: argparse.Namespace) -> int:
                 feedback=_parse_feedback(args.feedback),
                 metadata=_pairs(args.metadata, "--metadata"),
             )
+        elif args.kind == "prompt":
+            experiment = orchestrator.optimize_prompt(
+                args.name,
+                optimizer,
+                component=component,
+                version=args.version,
+                target_model=None
+                if args.target_model is None
+                else _parse_model(args.target_model),
+                task_set=None
+                if args.task_set is None
+                else _parse_task_set(args.task_set),
+                feedback=_parse_feedback(args.feedback),
+                metadata=_pairs(args.metadata, "--metadata"),
+            )
         else:
             experiment = orchestrator.optimize_workflow(
                 args.name,
@@ -215,6 +231,77 @@ def _evolution_optimize(args: argparse.Namespace) -> int:
                 feedback=_parse_feedback(args.feedback),
                 metadata=_pairs(args.metadata, "--metadata"),
             )
+    _write_experiment_output(args.output, experiment)
+    _print_experiment(experiment, as_json=args.json)
+    return _experiment_exit_code(experiment)
+
+
+_IGNORED_DIRECTORIES = frozenset({".git", "__pycache__", ".dsh-pi"})
+
+
+def _decoded_text_files(
+    directory: Path, *, asset_kind: AssetKind, name: str
+) -> dict[str, str]:
+    base = directory.resolve()
+    if not base.is_dir():
+        raise OptimizationError(f"proposal files directory not found: {directory}")
+    files: dict[str, str] = {}
+    for path in sorted(base.rglob("*")):
+        if not path.is_file():
+            continue
+        relative = path.relative_to(base).as_posix()
+        parts = relative.split("/")
+        if any(part in _IGNORED_DIRECTORIES for part in parts[:-1]):
+            continue
+        if parts[-1] in {".DS_Store", "Thumbs.db"} or path.suffix == ".pyc":
+            continue
+        try:
+            files[f"{asset_kind.directory}/{name}/{relative}"] = (
+                path.read_text(encoding="utf-8")
+            )
+        except UnicodeDecodeError as exc:
+            raise OptimizationError(
+                f"proposal file {relative!r} is not valid UTF-8 text"
+            ) from exc
+    if not files:
+        raise OptimizationError(
+            f"proposal files directory {directory} contains no files"
+        )
+    return files
+
+
+def _next_patch_version(base: str) -> str:
+    core = base.split("+", 1)[0].split("-", 1)[0]
+    major, minor, patch = (int(part) for part in core.split("."))
+    return f"{major}.{minor}.{patch + 1}"
+
+
+def _evolution_stage(args: argparse.Namespace) -> int:
+    kind = AssetKind(args.kind)
+    files = _decoded_text_files(
+        args.files_dir, asset_kind=kind, name=args.name
+    )
+    with _open_evolution(args) as orchestrator:
+        base_version = orchestrator.released_version(kind, args.name)
+        if base_version is None:
+            raise OptimizationError(
+                f"{kind.value} {args.name!r} has no released revision to improve"
+            )
+        proposal = OptimizationProposal(
+            asset_kind=kind,
+            asset_name=args.name,
+            base_version=base_version,
+            proposed_version=args.proposed_version
+            or _next_patch_version(base_version),
+            files=files,
+            rationale=args.rationale,
+            optimizer_id=args.optimizer_id,
+            metadata=_pairs(args.metadata, "--metadata"),
+        )
+        experiment = orchestrator.stage_proposal(
+            proposal,
+            component=AgentOptComponent(args.component),
+        )
     _write_experiment_output(args.output, experiment)
     _print_experiment(experiment, as_json=args.json)
     return _experiment_exit_code(experiment)
@@ -564,7 +651,9 @@ def add_evolution_commands(subparsers: Any) -> None:
         help="run a SkillOpt or SkillOpt-Sleep optimization experiment",
     )
     optimize.add_argument("name")
-    optimize.add_argument("--kind", choices=["skill", "workflow"], default="skill")
+    optimize.add_argument(
+        "--kind", choices=["skill", "workflow", "prompt"], default="skill"
+    )
     optimize.add_argument(
         "--component",
         choices=["skill-opt", "skillopt-sleep"],
@@ -589,6 +678,28 @@ def add_evolution_commands(subparsers: Any) -> None:
     _add_execution_ledger_arguments(optimize)
     _add_storage_arguments(optimize)
     optimize.set_defaults(handler=_evolution_optimize)
+
+    stage = sub.add_parser(
+        "stage", help="stage an externally produced proposal as a pending experiment"
+    )
+    stage.add_argument("name")
+    stage.add_argument(
+        "--kind", choices=["skill", "workflow", "prompt"], default="skill"
+    )
+    stage.add_argument("--files-dir", type=Path, required=True)
+    stage.add_argument("--rationale", required=True)
+    stage.add_argument("--optimizer-id", default="external-optimizer")
+    stage.add_argument("--proposed-version")
+    stage.add_argument(
+        "--component",
+        choices=["skill-opt", "skillopt-sleep"],
+        default="skill-opt",
+    )
+    stage.add_argument("--metadata", action="append", metavar="NAME=VALUE")
+    stage.add_argument("--output", type=Path)
+    stage.add_argument("--json", action="store_true")
+    _add_storage_arguments(stage)
+    stage.set_defaults(handler=_evolution_stage)
 
     analyze = sub.add_parser(
         "analyze", help="run a SkillLens skill analysis experiment"

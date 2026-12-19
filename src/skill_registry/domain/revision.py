@@ -22,10 +22,15 @@ class AssetKind(StrEnum):
 
     SKILL = "skill"
     WORKFLOW = "workflow"
+    PROMPT = "prompt"
 
     @property
     def directory(self) -> str:
-        return "skills" if self is AssetKind.SKILL else "workflows"
+        if self is AssetKind.SKILL:
+            return "skills"
+        if self is AssetKind.WORKFLOW:
+            return "workflows"
+        return "prompts"
 
 
 class RevisionOrigin(StrEnum):

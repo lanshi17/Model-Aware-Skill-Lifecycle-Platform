@@ -11,7 +11,7 @@ from skill_registry.domain.types import ContentRef, SemVer, SkillName
 
 if TYPE_CHECKING:
     from skill_registry.evolution.models import EvolutionExperiment
-    from skill_registry.storage.records import SkillRecord, WorkflowRecord
+    from skill_registry.storage.records import PromptRecord, SkillRecord, WorkflowRecord
 
 
 class ContentStore(Protocol):
@@ -93,6 +93,14 @@ class MetadataRegistry(Protocol):
     def list_workflows(self) -> tuple[WorkflowRecord, ...]: ...
 
     def delete_workflow(self, name: SkillName) -> bool: ...
+
+    def save_prompt(self, record: PromptRecord) -> None: ...
+
+    def get_prompt(self, name: SkillName) -> PromptRecord | None: ...
+
+    def list_prompts(self) -> tuple[PromptRecord, ...]: ...
+
+    def delete_prompt(self, name: SkillName) -> bool: ...
 
 
 class ExperimentStore(Protocol):

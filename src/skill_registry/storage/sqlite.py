@@ -10,9 +10,9 @@ from typing import Self, cast
 from skill_registry.domain.model import ModelProfile
 from skill_registry.domain.types import SkillName
 from skill_registry.ports import MetadataRegistry
-from skill_registry.storage.records import SkillRecord, WorkflowRecord
+from skill_registry.storage.records import PromptRecord, SkillRecord, WorkflowRecord
 
-_TABLES = frozenset({"model_profiles", "skills", "workflows"})
+_TABLES = frozenset({"model_profiles", "skills", "workflows", "prompts"})
 
 
 class SqliteMetadataRegistry(MetadataRegistry):
@@ -84,6 +84,22 @@ class SqliteMetadataRegistry(MetadataRegistry):
     def delete_workflow(self, name: SkillName) -> bool:
         return self._delete("workflows", name)
 
+    def save_prompt(self, record: PromptRecord) -> None:
+        self._upsert("prompts", record.name, record.model_dump_json())
+
+    def get_prompt(self, name: SkillName) -> PromptRecord | None:
+        payload = self._payload("prompts", name)
+        return None if payload is None else PromptRecord.model_validate_json(payload)
+
+    def list_prompts(self) -> tuple[PromptRecord, ...]:
+        return tuple(
+            PromptRecord.model_validate_json(payload)
+            for payload in self._payloads("prompts")
+        )
+
+    def delete_prompt(self, name: SkillName) -> bool:
+        return self._delete("prompts", name)
+
     def _create_schema(self) -> None:
         with self._connection:
             self._connection.execute(
@@ -96,6 +112,10 @@ class SqliteMetadataRegistry(MetadataRegistry):
             )
             self._connection.execute(
                 "CREATE TABLE IF NOT EXISTS workflows ("
+                "id TEXT PRIMARY KEY NOT NULL, payload TEXT NOT NULL)"
+            )
+            self._connection.execute(
+                "CREATE TABLE IF NOT EXISTS prompts ("
                 "id TEXT PRIMARY KEY NOT NULL, payload TEXT NOT NULL)"
             )
 

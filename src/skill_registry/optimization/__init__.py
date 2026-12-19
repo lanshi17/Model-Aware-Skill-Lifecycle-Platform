@@ -10,7 +10,9 @@ from skill_registry.optimization.models import (
     OptimizerRequest,
 )
 from skill_registry.optimization.service import (
+    OptimizationOutcome,
     OptimizationService,
+    PromptOptimizationOutcome,
     SkillOptimizationOutcome,
     WorkflowOptimizationOutcome,
 )
@@ -21,6 +23,8 @@ __all__ = [
     "OptimizationService",
     "Optimizer",
     "OptimizerRequest",
+    "OptimizationOutcome",
+    "PromptOptimizationOutcome",
     "SkillOptimizationOutcome",
     "SubprocessOptimizer",
     "WorkflowOptimizationOutcome",

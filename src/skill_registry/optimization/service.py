@@ -17,7 +17,12 @@ from skill_registry.optimization.models import (
     OptimizerRequest,
 )
 from skill_registry.ports import ContentStore, MetadataRegistry
+from skill_registry.prompt_service import PromptImportResult, PromptService
 from skill_registry.service import ImportResult, SkillService
+from skill_registry.spec.bundle import parse_skill_bundle
+from skill_registry.spec.prompt import parse_prompt_bundle
+from skill_registry.spec.workflow import parse_workflow_bundle
+from skill_registry.storage.records import PromptRecord, SkillRecord, WorkflowRecord
 from skill_registry.usage import SkillUsageStats
 from skill_registry.workflow_service import WorkflowImportResult, WorkflowService
 
@@ -36,6 +41,19 @@ class WorkflowOptimizationOutcome:
 
     proposal: OptimizationProposal
     import_result: WorkflowImportResult
+
+
+@dataclass(frozen=True)
+class PromptOptimizationOutcome:
+    """A prompt proposal staged as a pending candidate."""
+
+    proposal: OptimizationProposal
+    import_result: PromptImportResult
+
+
+OptimizationOutcome = (
+    SkillOptimizationOutcome | WorkflowOptimizationOutcome | PromptOptimizationOutcome
+)
 
 
 class OptimizationService:
@@ -57,6 +75,7 @@ class OptimizationService:
         self._registry = registry
         self._skills = SkillService(content_store, registry, clock=clock)
         self._workflows = WorkflowService(content_store, registry, clock=clock)
+        self._prompts = PromptService(content_store, registry, clock=clock)
 
     def optimize_skill(
         self,
@@ -90,6 +109,7 @@ class OptimizationService:
         )
         proposal = optimizer.propose(request)
         self._check_proposal(proposal, request, optimizer.optimizer_id)
+        self._check_proposal_files(proposal)
         resolved = self._version(proposal, version)
         result = self._skills.import_skill(
             proposal.files,
@@ -136,6 +156,7 @@ class OptimizationService:
         )
         proposal = optimizer.propose(request)
         self._check_proposal(proposal, request, optimizer.optimizer_id)
+        self._check_proposal_files(proposal)
         resolved = self._version(proposal, version)
         result = self._workflows.import_workflow(
             proposal.files,
@@ -148,6 +169,128 @@ class OptimizationService:
             origin=RevisionOrigin.OPTIMIZER,
         )
         return WorkflowOptimizationOutcome(proposal=proposal, import_result=result)
+
+    def optimize_prompt(
+        self,
+        name: SkillName,
+        optimizer: Optimizer,
+        *,
+        version: SemVer | None = None,
+        target_model: ModelProfile | None = None,
+        task_set: TaskSet | None = None,
+        feedback: Mapping[str, Any] | None = None,
+        metadata: Mapping[str, str] | None = None,
+    ) -> PromptOptimizationOutcome:
+        """Ask an optimizer for a prompt proposal and commit it as pending."""
+        record = self._registry.get_prompt(name)
+        if record is None:
+            raise OptimizationError(f"prompt {name!r} is not registered")
+        current = record.release.current
+        if current is None:
+            raise OptimizationError(
+                f"prompt {name!r} has no released revision to optimize"
+            )
+        request = self._request(
+            AssetKind.PROMPT,
+            name,
+            current.version,
+            current.content_ref,
+            target_model=target_model,
+            task_set=task_set,
+            usage=None,
+            feedback=feedback,
+            metadata=metadata,
+        )
+        proposal = optimizer.propose(request)
+        self._check_proposal(proposal, request, optimizer.optimizer_id)
+        self._check_proposal_files(proposal)
+        resolved = self._version(proposal, version)
+        result = self._prompts.import_prompt(
+            proposal.files,
+            version=resolved,
+            message=(
+                f"optimize prompt {name} {current.version} -> {resolved} "
+                f"({proposal.optimizer_id})"
+            ),
+            proposed_by=proposal.optimizer_id,
+            origin=RevisionOrigin.OPTIMIZER,
+        )
+        return PromptOptimizationOutcome(proposal=proposal, import_result=result)
+
+    def stage_proposal(
+        self,
+        proposal: OptimizationProposal,
+        *,
+        version: SemVer | None = None,
+    ) -> OptimizationOutcome:
+        """Stage an externally produced proposal as a pending candidate."""
+        kind = proposal.asset_kind
+        name = proposal.asset_name
+        record: SkillRecord | WorkflowRecord | PromptRecord | None
+        if kind is AssetKind.SKILL:
+            record = self._registry.get_skill(name)
+            label = "skill"
+        elif kind is AssetKind.WORKFLOW:
+            record = self._registry.get_workflow(name)
+            label = "workflow"
+        else:
+            record = self._registry.get_prompt(name)
+            label = "prompt"
+        if record is None:
+            raise OptimizationError(f"{label} {name!r} is not registered")
+        current = record.release.current
+        if current is None:
+            raise OptimizationError(
+                f"{label} {name!r} has no released revision to optimize"
+            )
+        request = self._request(
+            kind,
+            name,
+            current.version,
+            current.content_ref,
+            target_model=None,
+            task_set=None,
+            usage=None,
+            feedback={},
+            metadata=proposal.metadata,
+        )
+        self._check_proposal(proposal, request, proposal.optimizer_id)
+        self._check_proposal_files(proposal)
+        resolved = self._version(proposal, version)
+        message = (
+            f"stage proposal {label} {name} {current.version} -> {resolved} "
+            f"({proposal.optimizer_id})"
+        )
+        if kind is AssetKind.SKILL:
+            skill_result = self._skills.import_skill(
+                proposal.files,
+                version=resolved,
+                message=message,
+                proposed_by=proposal.optimizer_id,
+                origin=RevisionOrigin.OPTIMIZER,
+            )
+            return SkillOptimizationOutcome(
+                proposal=proposal, import_result=skill_result
+            )
+        if kind is AssetKind.WORKFLOW:
+            workflow_result = self._workflows.import_workflow(
+                proposal.files,
+                version=resolved,
+                message=message,
+                proposed_by=proposal.optimizer_id,
+                origin=RevisionOrigin.OPTIMIZER,
+            )
+            return WorkflowOptimizationOutcome(
+                proposal=proposal, import_result=workflow_result
+            )
+        prompt_result = self._prompts.import_prompt(
+            proposal.files,
+            version=resolved,
+            message=message,
+            proposed_by=proposal.optimizer_id,
+            origin=RevisionOrigin.OPTIMIZER,
+        )
+        return PromptOptimizationOutcome(proposal=proposal, import_result=prompt_result)
 
     def _request(
         self,
@@ -174,6 +317,21 @@ class OptimizationService:
             feedback={} if feedback is None else feedback,
             metadata={} if metadata is None else metadata,
         )
+
+    @staticmethod
+    def _check_proposal_files(proposal: OptimizationProposal) -> None:
+        kind = proposal.asset_kind
+        if kind is AssetKind.SKILL:
+            bundle_name = parse_skill_bundle(proposal.files).require_skill().name
+        elif kind is AssetKind.WORKFLOW:
+            bundle_name = parse_workflow_bundle(proposal.files).name
+        else:
+            bundle_name = parse_prompt_bundle(proposal.files).name
+        if bundle_name != proposal.asset_name:
+            raise OptimizationError(
+                f"proposal files describe {kind.value} {bundle_name!r}, "
+                f"expected {proposal.asset_name!r}"
+            )
 
     @staticmethod
     def _check_proposal(

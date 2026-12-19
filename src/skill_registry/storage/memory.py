@@ -5,7 +5,7 @@ from __future__ import annotations
 from skill_registry.domain.model import ModelProfile
 from skill_registry.domain.types import SkillName
 from skill_registry.ports import MetadataRegistry
-from skill_registry.storage.records import SkillRecord, WorkflowRecord
+from skill_registry.storage.records import PromptRecord, SkillRecord, WorkflowRecord
 
 
 class InMemoryMetadataRegistry(MetadataRegistry):
@@ -15,6 +15,7 @@ class InMemoryMetadataRegistry(MetadataRegistry):
         self._profiles: dict[str, ModelProfile] = {}
         self._skills: dict[str, SkillRecord] = {}
         self._workflows: dict[str, WorkflowRecord] = {}
+        self._prompts: dict[str, PromptRecord] = {}
 
     def save_model_profile(self, profile: ModelProfile) -> None:
         self._profiles[profile.model_id] = profile
@@ -51,3 +52,15 @@ class InMemoryMetadataRegistry(MetadataRegistry):
 
     def delete_workflow(self, name: SkillName) -> bool:
         return self._workflows.pop(name, None) is not None
+
+    def save_prompt(self, record: PromptRecord) -> None:
+        self._prompts[record.name] = record
+
+    def get_prompt(self, name: SkillName) -> PromptRecord | None:
+        return self._prompts.get(name)
+
+    def list_prompts(self) -> tuple[PromptRecord, ...]:
+        return tuple(self._prompts[key] for key in sorted(self._prompts))
+
+    def delete_prompt(self, name: SkillName) -> bool:
+        return self._prompts.pop(name, None) is not None

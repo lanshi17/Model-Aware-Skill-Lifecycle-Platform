@@ -30,14 +30,16 @@ from skill_registry.evolution.models import (
 )
 from skill_registry.execution.models import TaskSet
 from skill_registry.optimization.adapter import Optimizer
+from skill_registry.optimization.models import OptimizationProposal
 from skill_registry.optimization.service import OptimizationService
 from skill_registry.ports import (
     ContentStore,
     ExperimentStore,
     MetadataRegistry,
 )
+from skill_registry.prompt_service import PromptService
 from skill_registry.service import SkillService
-from skill_registry.storage.records import SkillRecord, WorkflowRecord
+from skill_registry.storage.records import PromptRecord, SkillRecord, WorkflowRecord
 from skill_registry.usage import SkillUsageStats
 from skill_registry.workflow_service import WorkflowService
 
@@ -81,6 +83,7 @@ class EvolutionOrchestrator:
         self._id_factory = id_factory or _default_id
         self._skills = SkillService(content_store, registry, clock=clock)
         self._workflows = WorkflowService(content_store, registry, clock=clock)
+        self._prompts = PromptService(content_store, registry, clock=clock)
         self._optimization = OptimizationService(
             content_store, registry, clock=clock
         )
@@ -188,6 +191,95 @@ class EvolutionOrchestrator:
             optimizer_id=outcome.proposal.optimizer_id,
             rationale=outcome.proposal.rationale,
             metadata=outcome.proposal.metadata,
+        )
+
+    def optimize_prompt(
+        self,
+        name: SkillName,
+        optimizer: Optimizer,
+        *,
+        component: AgentOptComponent = AgentOptComponent.SKILL_OPT,
+        version: SemVer | None = None,
+        target_model: ModelProfile | None = None,
+        task_set: TaskSet | None = None,
+        feedback: Mapping[str, Any] | None = None,
+        metadata: Mapping[str, str] | None = None,
+    ) -> EvolutionExperiment:
+        """Run a prompt optimization experiment and track its pending candidate."""
+        spec = require_connectable(component)
+        if component not in _OPTIMIZER_COMPONENTS:
+            raise AgentOptError(
+                f"{spec.display_name} is not an optimizer component"
+            )
+        try:
+            outcome = self._optimization.optimize_prompt(
+                name,
+                optimizer,
+                version=version,
+                target_model=target_model,
+                task_set=task_set,
+                feedback=feedback,
+                metadata=_merged_metadata(component, metadata),
+            )
+        except LifecycleError as exc:
+            return self._record_failure(
+                component=component,
+                asset_kind=AssetKind.PROMPT,
+                asset_name=name,
+                base_version=version
+                or self._release_version(AssetKind.PROMPT, name),
+                summary=f"{spec.display_name} prompt optimization failed",
+                exc=exc,
+            )
+        return self._record_candidate(
+            component=component,
+            spec_name=spec.display_name,
+            asset_kind=AssetKind.PROMPT,
+            asset_name=name,
+            base_version=outcome.proposal.base_version,
+            candidate_version=outcome.import_result.candidate.version,
+            optimizer_id=outcome.proposal.optimizer_id,
+            rationale=outcome.proposal.rationale,
+            metadata=outcome.proposal.metadata,
+        )
+
+    def stage_proposal(
+        self,
+        proposal: OptimizationProposal,
+        *,
+        component: AgentOptComponent = AgentOptComponent.SKILL_OPT,
+        metadata: Mapping[str, str] | None = None,
+    ) -> EvolutionExperiment:
+        """Stage an externally produced proposal and record its experiment."""
+        spec = require_connectable(component)
+        if component not in _OPTIMIZER_COMPONENTS:
+            raise AgentOptError(
+                f"{spec.display_name} is not an optimizer component"
+            )
+        try:
+            outcome = self._optimization.stage_proposal(proposal)
+        except LifecycleError as exc:
+            return self._record_failure(
+                component=component,
+                asset_kind=proposal.asset_kind,
+                asset_name=proposal.asset_name,
+                base_version=proposal.base_version,
+                summary=f"{spec.display_name} proposal staging failed",
+                exc=exc,
+            )
+        merged = dict(proposal.metadata)
+        if metadata is not None:
+            merged.update(metadata)
+        return self._record_candidate(
+            component=component,
+            spec_name=spec.display_name,
+            asset_kind=proposal.asset_kind,
+            asset_name=proposal.asset_name,
+            base_version=proposal.base_version,
+            candidate_version=outcome.import_result.candidate.version,
+            optimizer_id=proposal.optimizer_id,
+            rationale=proposal.rationale,
+            metadata=_merged_metadata(component, merged),
         )
 
     def analyze_skill(
@@ -371,7 +463,18 @@ class EvolutionOrchestrator:
                 f"experiment {experiment_id!r} has no pending candidate to decide"
             )
         if experiment.asset_kind is AssetKind.SKILL:
-            record: SkillRecord | WorkflowRecord = self._skills.decide_skill(
+            record: SkillRecord | WorkflowRecord | PromptRecord = (
+                self._skills.decide_skill(
+                    experiment.asset_name,
+                    experiment.candidate_version,
+                    reviewer=reviewer,
+                    replay=replay,
+                    approval=approval,
+                    rationale=rationale,
+                )
+            )
+        elif experiment.asset_kind is AssetKind.WORKFLOW:
+            record = self._workflows.decide_workflow(
                 experiment.asset_name,
                 experiment.candidate_version,
                 reviewer=reviewer,
@@ -380,7 +483,7 @@ class EvolutionOrchestrator:
                 rationale=rationale,
             )
         else:
-            record = self._workflows.decide_workflow(
+            record = self._prompts.decide_prompt(
                 experiment.asset_name,
                 experiment.candidate_version,
                 reviewer=reviewer,
@@ -412,6 +515,12 @@ class EvolutionOrchestrator:
         )
         self._experiments.save_experiment(updated)
         return updated
+
+    def released_version(
+        self, kind: AssetKind, name: SkillName
+    ) -> SemVer | None:
+        """Return the current released version for one asset, when present."""
+        return self._release_version(kind, name)
 
     def get_experiment(self, experiment_id: str) -> EvolutionExperiment:
         experiment = self._experiments.get_experiment(experiment_id)
@@ -504,11 +613,13 @@ class EvolutionOrchestrator:
         self, kind: AssetKind, name: SkillName
     ) -> SemVer | None:
         if kind is AssetKind.SKILL:
-            skill_record = self._registry.get_skill(name)
-            if skill_record is None or skill_record.release.current is None:
-                return None
-            return skill_record.release.current.version
-        workflow_record = self._registry.get_workflow(name)
-        if workflow_record is None or workflow_record.release.current is None:
+            record: SkillRecord | WorkflowRecord | PromptRecord | None = (
+                self._registry.get_skill(name)
+            )
+        elif kind is AssetKind.WORKFLOW:
+            record = self._registry.get_workflow(name)
+        else:
+            record = self._registry.get_prompt(name)
+        if record is None or record.release.current is None:
             return None
-        return workflow_record.release.current.version
+        return record.release.current.version

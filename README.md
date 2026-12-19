@@ -106,8 +106,9 @@ Claude Code · Codex · OpenCode · AgentScope · 其他兼容 Agent；Agent Ski
 | 自动发现与审计 | 发现中心库、Agent 根中的 managed / linked / unmanaged / broken / duplicate 技能；检查内容漂移、链接、hook、账本与遗留工件 | `discover` / `audit --strict` |
 | 检索与用量 | BM25 检索可融合 usage signals；事件账本记录 `read` / `search` / 生命周期变化；多设备共享账本支持环境变量或技能库内 `.skill-registry-shared/` 自动发现，拉取后由 post-merge hook 自动刷新；`events sync` 回补并提交推送分片，并按 `<!-- skill-registry:usage:start/end -->` 标记刷新 README 使用统计与 `assets/dashboard.svg`，`events install-timer` 安装定时同步；支持旧 usage 迁移 | `search` / `usage report` / `usage migrate` / `events share` / `events sync` / `events install-timer` |
 | 统计可视化 | 自包含 HTML 仪表盘或独立 SVG 复杂组图，汇总用量、活跃度、Agent 分布、管理状态与审计结果 | `visualize` |
-| 资产与工作流 | Skill / Workflow / Model 注册表、Git 内容仓库与版本 tag、Core+Adapter 解析、merge/split 计划与依赖校验 | `workflow` / `model` / `merge` / `split` |
-| 执行与进化 | 外部 harness 回放、六配置模型升级比较、优化器 subprocess 协议、trace payload 持久化；优化结果只写 pending candidate | `evaluate` / `optimize` |
+| 资产与工作流 | Skill / Workflow / Prompt / Model 注册表、Git 内容仓库与版本 tag、Core+Adapter 解析、merge/split 计划与依赖校验；Prompt 资产使用 `prompts/<name>/PROMPT.md` bundle | `workflow` / `prompt` / `model` / `merge` / `split` |
+| 发布回填 | 将已发布技能内容写回中心技能库并记录事件；人工审批后无需运行完整自动化周期 | `materialize` |
+| 执行与进化 | 外部 harness 回放、六配置模型升级比较、优化器 subprocess 协议、外部提案直接暂存（`evolution stage`，支持 skill/workflow/prompt）、trace payload 持久化；优化结果只写 pending candidate | `evaluate` / `optimize` / `evolution stage` |
 | 进化编排 | 统一调用 SkillOpt / SkillOpt-Sleep / SkillLens / Resource2Skill / EvalOpt 外部适配器，记录实验、审批与发布 | `evolution optimize` / `analyze` / `generate` / `optimize-evaluator` / `decide` |
 | 事件驱动自动化 | inotify 监听 `~/.agents/skills/`；自动 sync → 审批策略 → 回填中心库 → Agent 链接；支持可选外部候选评估门禁 | `automation run` / `watch` / `install-service` |
 | 通用协议接入 | MCP stdio server（只读 tools + resources，写工具仅产生 pending candidate；可选 task-set 白名单根）；ACP v1 harness 驱动真实 Agent 执行 `evaluate`（强制/可聚合多 grader）；事件账本、评估记录与指标导出 OTLP/JSON（默认脱敏、ID 幂等、semconv 版本校验）；只读 A2A Agent Card、MCP Registry `server.json` 与 MCP 治理审计报告 | `mcp serve` / `mcp governance-report` / `mcp agent-card` / `mcp server-json` / `evaluate --harness-protocol acp` / `export-otel` |
@@ -162,6 +163,16 @@ uv run skill-registry evolution optimize-evaluator \
   --task-set path/to/task-set \
   --evaluator-spec evaluator-spec.json \
   --evalopt-command "python path/to/evalopt-wrapper.py"
+
+# 外部已生成提案直接暂存为 pending experiment（不经过外部 wrapper 进程）
+uv run skill-registry evolution stage medical-literature \
+  --kind skill --files-dir path/to/candidate   --rationale "Raise quality." --optimizer-id dsh-pi-evolution --json
+
+# Prompt / 系统提示词资产：同样走版本、实验、审批与回滚
+uv run skill-registry prompt import path/to/dsh-pi-persona --version 0.1.0 \
+  --approve --reviewer reviewer
+uv run skill-registry prompt files dsh-pi-persona --json
+uv run skill-registry prompt list --database .skill-registry/registry.db
 
 # 查看实验并执行独立审批门禁
 uv run skill-registry evolution list --json

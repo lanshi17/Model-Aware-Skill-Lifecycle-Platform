@@ -80,6 +80,14 @@ skill-registry show <skill-name> --database .skill-registry/registry.db
 skill-registry approve <skill-name> 0.1.0 --reviewer <name> --reason "initial import"
 ```
 
+人工审批发布后写回技能库内容（不自动审批其他候选）：
+
+```bash
+skill-registry materialize <skill-name> --skills-root ~/.agents/skills --json
+# 导出任意已发布资产的内容（skill / workflow / prompt）
+skill-registry files <skill-name> --kind skill --json
+```
+
 `sync` 默认读取 `~/.agents/skills/`。对已有已发布版本再次批准同一个版本的候选会被拒绝；
 内容变更由 `sync --apply` 按版本递增规则生成新的 pending candidate。
 

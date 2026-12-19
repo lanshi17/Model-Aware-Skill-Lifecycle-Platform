@@ -78,6 +78,26 @@ class WorkflowRecord(BaseModel):
         return self
 
 
+class PromptRecord(BaseModel):
+    """Registry row for one prompt asset: release and pending candidates."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: SkillName
+    release: ReleaseState
+    candidates: tuple[CandidateRevision, ...] = ()
+    created_at: AwareDatetime
+    updated_at: AwareDatetime
+
+    @model_validator(mode="after")
+    def _consistent(self) -> Self:
+        _check_release(self.release, AssetKind.PROMPT, self.name)
+        _check_candidates(self.release, self.candidates, AssetKind.PROMPT, self.name)
+        if self.updated_at < self.created_at:
+            raise ValueError("updated_at must not precede created_at")
+        return self
+
+
 def _validate_retirement(
     superseded_by: SkillName | None,
     retired_at: AwareDatetime | None,

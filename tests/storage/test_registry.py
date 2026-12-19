@@ -18,7 +18,7 @@ from skill_registry.domain.revision import (
 from skill_registry.domain.types import ContentRef
 from skill_registry.ports import MetadataRegistry
 from skill_registry.storage.memory import InMemoryMetadataRegistry
-from skill_registry.storage.records import SkillRecord, WorkflowRecord
+from skill_registry.storage.records import PromptRecord, SkillRecord, WorkflowRecord
 from skill_registry.storage.sqlite import SqliteMetadataRegistry
 
 _NOW = datetime(2026, 1, 1, tzinfo=UTC)
@@ -63,6 +63,15 @@ def _workflow_record(name: str = "review-pipeline") -> WorkflowRecord:
         name=name,
         description="Deterministic review workflow.",
         release=_release(AssetKind.WORKFLOW, name),
+        created_at=_NOW,
+        updated_at=_NOW,
+    )
+
+
+def _prompt_record(name: str = "persona") -> PromptRecord:
+    return PromptRecord(
+        name=name,
+        release=_release(AssetKind.PROMPT, name),
         created_at=_NOW,
         updated_at=_NOW,
     )
@@ -137,6 +146,19 @@ def test_workflow_crud(registry: MetadataRegistry) -> None:
 
     assert registry.delete_workflow("review-pipeline") is True
     assert registry.delete_workflow("review-pipeline") is False
+
+
+def test_prompt_crud(registry: MetadataRegistry) -> None:
+    first = _prompt_record()
+    second = _prompt_record("claude-persona")
+    registry.save_prompt(second)
+    registry.save_prompt(first)
+
+    assert registry.list_prompts() == (second, first)
+    assert registry.get_prompt("persona") == first
+    assert registry.delete_prompt("persona") is True
+    assert registry.delete_prompt("persona") is False
+    assert registry.get_prompt("persona") is None
 
 
 def test_sqlite_persists_records_across_reopen(tmp_path: Path) -> None:
