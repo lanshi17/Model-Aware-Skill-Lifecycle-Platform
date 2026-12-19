@@ -89,7 +89,7 @@ Claude Code · Codex · OpenCode · AgentScope · 其他兼容 Agent；Agent Ski
 
 ## 实机演示
 
-下面不是 UI mockup，而是从本地真实技能库执行的 CLI 实录：`agents status → audit → search --usage-aware → visualize`。
+下面不是 UI mockup，而是从本地真实技能库执行的 CLI 实录：`agents status → audit → search --usage-aware → usage report → visualize`。
 
 ![CLI live demo](docs/assets/cli-demo.gif)
 
@@ -219,7 +219,7 @@ skill-registry automation install-service --json
 curl -fsSL https://raw.githubusercontent.com/lanshi17/SkillRegistry/master/scripts/install.sh | bash
 ```
 
-默认安装平台到 `~/.local/share/skill-registry`、技能库到 `~/.agents/skills`。可用环境变量 `SKILL_REGISTRY_PLATFORM_DIR` / `SKILL_REGISTRY_SKILLS_ROOT` / `SKILL_REGISTRY_SKILLS_REPO` 覆盖路径与仓库地址；需要传参时用 `| bash -s -- --reviewer YOUR_NAME`（`--no-sync-timer` 可关闭定时器）。
+默认安装平台到 `~/.local/share/skill-registry`、技能库到 `~/.agents/skills`，并默认每 12 小时定时上传同步共享账本。可用环境变量 `SKILL_REGISTRY_PLATFORM_DIR` / `SKILL_REGISTRY_SKILLS_ROOT` / `SKILL_REGISTRY_SKILLS_REPO` 覆盖路径与仓库地址；需要传参时用 `| bash -s -- --reviewer YOUR_NAME`（`--no-sync-timer` 可关闭定时器，`--sync-interval-seconds` 可调整周期）。
 
 ## 仓库内手动初始化
 
@@ -292,13 +292,12 @@ uv run skill-registry visualize --output .skill-registry/dashboard.html
 
 | 指标 | 结果 |
 | --- | --- |
-| 管理技能 | **30** 个 active released 技能（版本 `0.1.0`） |
-| 退役技能 | `skill-usage`、`skill-router`（保留历史与归档） |
-| Agent 分发 | Claude **30/30**、Codex **30/30**，0 broken / 0 conflict |
-| 历史读取 | **176** 次读取 · 29 个被读取技能 · 3 台设备 |
-| 自动发现 | **92** 个发现项，覆盖中心库与 Agent 根 |
-| 审计结果 | `warn`：0 errors / 3 warnings（未托管 `cpp-anything` 重复项） |
-| 自动化验证 | **417 passed** · branch coverage **95.49%** · ruff 通过 · mypy 通过 |
+| 管理技能 | **35** 个 active released 技能（版本 `0.1.0`） |
+| Agent 分发 | Claude **35/35**、Codex **35/35**，0 broken / 0 conflict |
+| 历史读取 | **276** 次读取 · 34 个被读取技能 · 3 台设备 · 7 次检索 |
+| 自动发现 | **105** 个发现项，覆盖中心库与 Agent 根（35 managed） |
+| 审计结果 | `warn`：0 errors / 1 warning（遗留 `.skill-usage.jsonl` 工件） |
+| 本地验证 | `ruff` / `mypy` 通过；`pytest` 598 passed（3 个 DSH ACP 真机用例需可写 profile 目录） |
 
 ## 设计原则
 
