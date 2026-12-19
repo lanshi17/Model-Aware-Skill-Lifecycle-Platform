@@ -551,7 +551,9 @@ def _events_install_hook(args: argparse.Namespace) -> int:
     timer = None
     if args.hook_dest is None:
         with suppress(LifecycleError, OSError):
-            timer = ensure_sync_timer()
+            timer = ensure_sync_timer(
+                interval_seconds=args.sync_interval_seconds,
+            )
     if args.json:
         payload: dict[str, object] = {"hook": str(destination)}
         if timer is not None:
@@ -3251,6 +3253,12 @@ def build_parser() -> argparse.ArgumentParser:
         "install-hook", help="install or refresh the post-tool skill read hook"
     )
     events_install.add_argument("--hook-dest", type=Path)
+    events_install.add_argument(
+        "--sync-interval-seconds",
+        type=int,
+        default=300,
+        help="periodic shared-ledger sync timer interval (default: 300)",
+    )
     events_install.add_argument("--json", action="store_true")
     events_install.set_defaults(handler=_events_install_hook)
 

@@ -9,6 +9,12 @@ LIBRARY_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 PLATFORM_DIR="${SKILL_REGISTRY_PLATFORM_DIR:-$HOME/.local/share/skill-registry}"
 PLATFORM_URL="${SKILL_REGISTRY_PLATFORM_URL:-https://github.com/lanshi17/SkillRegistry.git}"
 
+# Skip recursive bootstrap triggered by the managed post-merge hook while the
+# platform bootstrap that just pulled this library is still running.
+if [[ "${SKILL_REGISTRY_BOOTSTRAP_ACTIVE:-}" == "1" ]]; then
+  exit 0
+fi
+
 if [[ -d "$PLATFORM_DIR/.git" ]]; then
   git -C "$PLATFORM_DIR" pull --ff-only >/dev/null 2>&1 || true
 fi

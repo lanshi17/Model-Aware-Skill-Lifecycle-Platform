@@ -240,8 +240,10 @@ skill-registry usage report --local-only --json  # 只看本机数据
   并 `systemctl --user enable --now`，默认每 300 秒（`--interval-seconds`，最小 60）运行一次
   `events sync`；无 systemd 环境可加 `--no-enable` 仅生成 unit 文件。
 - 检测到共享账本且系统有 user systemd 时，`events install-hook`（以及平台 `bootstrap.sh`）
-  会自动安装该定时器，无需手动执行 `events install-timer`；`SKILL_REGISTRY_SYNC_TIMER=0`
-  或 `bootstrap.sh --no-sync-timer` 可关闭自动安装。
+  会自动安装该定时器，无需手动执行 `events install-timer`；`bootstrap.sh` 默认每
+  12 小时（43200 秒，`--sync-interval-seconds` 或 `SKILL_REGISTRY_SYNC_INTERVAL_SECONDS`
+  可覆盖）上传同步一次；`SKILL_REGISTRY_SYNC_TIMER=0` 或 `bootstrap.sh --no-sync-timer`
+  可关闭自动安装。
 - `library install-bootstrap --sync-repo` 会在技能库仓库安装受管的
   `.git/hooks/post-merge`：后续 `git pull` 静默执行 `bootstrap.sh --no-repo-sync
   --no-approve`，刷新平台、CLI、hook 与共享账本配置；技能库 `bootstrap.sh` 也会对已安装

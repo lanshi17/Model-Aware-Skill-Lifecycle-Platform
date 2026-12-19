@@ -212,6 +212,8 @@ def install_automation_service(
 def ensure_sync_timer(
     skills_root: Path | str | None = None,
     shared_ledger: Path | str | None = None,
+    *,
+    interval_seconds: int = 300,
 ) -> SyncTimerReport | None:
     """Install the timer when a shared ledger and systemd user session exist."""
     override = os.environ.get("SKILL_REGISTRY_SYNC_TIMER", "").strip().lower()
@@ -226,7 +228,7 @@ def ensure_sync_timer(
         return None
     if shutil.which("systemctl") is None:
         return None
-    return install_sync_timer()
+    return install_sync_timer(interval_seconds=interval_seconds)
 
 
 def install_sync_timer(

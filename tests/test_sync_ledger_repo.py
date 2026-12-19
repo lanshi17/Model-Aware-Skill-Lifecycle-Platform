@@ -363,6 +363,13 @@ def test_ensure_sync_timer_guards(
     assert report.enabled is True
     assert Path(report.timer).is_file()
     assert str(tmp_path / "xdg") in report.timer
+    assert "OnUnitActiveSec=300s" in Path(report.timer).read_text(encoding="utf-8")
+
+    report = ensure_sync_timer(interval_seconds=43200)
+    assert report is not None
+    assert "OnUnitActiveSec=43200s" in Path(report.timer).read_text(
+        encoding="utf-8"
+    )
 
 
 def test_events_install_hook_auto_installs_timer(
@@ -392,10 +399,24 @@ def test_events_install_hook_auto_installs_timer(
         lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 0, "", ""),
     )
 
-    assert main(["events", "install-hook", "--json"]) == 0
+    assert (
+        main(
+            [
+                "events",
+                "install-hook",
+                "--sync-interval-seconds",
+                "43200",
+                "--json",
+            ]
+        )
+        == 0
+    )
     payload = json.loads(capsys.readouterr().out)
     assert payload["hook"] == str(hook)
     assert payload["timer"]["enabled"] is True
+    assert "OnUnitActiveSec=43200s" in Path(payload["timer"]["timer"]).read_text(
+        encoding="utf-8"
+    )
 
 
 def test_events_install_timer_cli(
